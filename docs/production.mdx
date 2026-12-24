@@ -63,9 +63,10 @@ With `autoConnect: false`, `defaultReconnectPolicy` applies these rules for you.
 | `500`, `503` | `badSession`, `unavailableService` | Reconnect with backoff. These are server errors, so keep the session. |
 | `440` | `connectionReplaced` | Stop. Find the other process that uses this session. |
 | `401` | `loggedOut` | Stop. Delete the session and pair the number again. |
+| `402`, `406` | `tempBanned`, `banned` | Stop. WhatsApp banned the account, and [`getBanInfo`](/concepts/connection#bans) tells why. |
 | `403`, `411` | `forbidden`, `multideviceMismatch` | Stop and alert someone. Reconnecting does not help. |
 
-Alert on `401`, `403`, `411` and `440`. They all need a person to look. See [Stream error status codes](/authentication/session-management#stream-error-status-codes) for what WhatsApp sends in each case.
+Alert on `401`, `402`, `403`, `406`, `411` and `440`. They all need a person to look. See [Stream error status codes](/authentication/session-management#stream-error-status-codes) for what WhatsApp sends in each case.
 
 ### Give Baileys your messages and group metadata
 
@@ -78,7 +79,7 @@ Both are covered in [Socket configuration](/concepts/socket-config#message-relia
 
 Put outgoing messages in a durable queue and send from a worker, so a crash or a disconnect does not lose them. Save the message ID and a status with each job, and update the status from `messages.update`. The ID alone does not prove that a message was sent: if the worker crashes during a send, the result is unknown, so decide whether that job should be sent again or checked first.
 
-Keep one queue per number, with its own pace. Start a new number slowly, message people who expect to hear from you, and raise the volume gradually. No pace makes unwanted messages safe: recipients report them, and WhatsApp bans the number.
+Keep one queue per number, with its own pace. [`sendPacing`](/concepts/socket-config#sendpacing) can hold the pace for you. Start a new number slowly, message people who expect to hear from you, and raise the volume gradually. No pace makes unwanted messages safe: recipients report them, and WhatsApp bans the number.
 
 ### Plan for updates
 

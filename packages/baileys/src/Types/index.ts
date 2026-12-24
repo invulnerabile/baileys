@@ -85,10 +85,38 @@ export enum DisconnectReason {
 	restartRequired = 515,
 	/** WhatsApp refused the session because of a multi-device mismatch. Reconnecting doesn't help. */
 	multideviceMismatch = 411,
+	/** WhatsApp banned the account for a while. `getBanInfo` tells why and for how long. Reconnecting doesn't help. */
+	tempBanned = 402,
 	/** WhatsApp refused the account, for example because it is banned. Reconnecting doesn't help. */
 	forbidden = 403,
+	/** WhatsApp banned the account. Ask for a review from the app on the phone. Reconnecting doesn't help. */
+	banned = 406,
 	/** WhatsApp is temporarily unavailable. Try again later. */
 	unavailableService = 503
+}
+
+/** Why WhatsApp banned an account for a while. */
+export enum TempBanReason {
+	/** Too many messages to people who don't have the number in their contacts. */
+	sentToTooManyPeople = 101,
+	/** Too many people blocked the number. */
+	blockedByUsers = 102,
+	/** Too many groups with people who don't have the number in their contacts. */
+	createdTooManyGroups = 103,
+	/** The same message to too many people. */
+	sentTooManySameMessage = 104,
+	/** Too many messages to a broadcast list. */
+	broadcastList = 106
+}
+
+/** A ban, as `getBanInfo` reads it from the error that closed the connection. */
+export type BanInfo = {
+	/** Whether the ban has no end. */
+	permanent: boolean
+	/** Why, for a ban that ends. WhatsApp can send codes that aren't listed. */
+	reason?: TempBanReason | number
+	/** How long the ban still lasts, counted from when the connection closed, in milliseconds. */
+	durationMs?: number
 }
 
 /** The answer to WhatsApp's old pairing request. Baileys doesn't use it. */

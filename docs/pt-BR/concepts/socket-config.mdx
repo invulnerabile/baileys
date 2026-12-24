@@ -319,6 +319,19 @@ Retorne uma mensagem ou, em conversas diretas, uma por aparelho com `recipientJi
 
 Um `CacheStore` para [mensagens programadas](/pt-BR/concepts/events#mensagens-programadas) que ainda esperam a chave, para chaves que chegaram antes da mensagem, e para mensagens que você [programou](/pt-BR/messaging/sending-messages#mensagem-programada) por este socket, para que possam ser emitidas quando publicadas ou desprogramadas depois. O cache padrão guarda as entradas por 30 dias, como no WhatsApp Web. Um armazenamento que você passar precisa expirar as próprias entradas. O padrão fica em memória, então uma mensagem que estava esperando durante um reinício continua criptografada. Passe um armazenamento persistente se quiser que essas também sejam reveladas.
 
+### `sendPacing`
+
+Deixa o envio mais lento. Uma conversa parada recebe `chatBurst` mensagens de uma vez, depois uma a cada `chatIntervalMs`, e todas as conversas juntas recebem `maxPerMinute`. O resto espera, e as mensagens de uma conversa mantêm a ordem. Reenvios não esperam. Vem desligado, e `{}` usa os valores abaixo.
+
+```typescript
+const sock = makeWASocket({
+  auth: state,
+  sendPacing: { chatBurst: 12, chatIntervalMs: 1_500, maxPerMinute: 60 },
+})
+```
+
+O WhatsApp não publica seus limites, então estes valores são só um ponto de partida. Nenhum ritmo torna seguras as mensagens indesejadas.
+
 ---
 
 ## Performance em grupos
@@ -398,7 +411,7 @@ A configuração do grupo e a lista de admins vêm do [`cachedGroupMetadata`](#c
 | Opção | Padrão | Descrição |
 | --- | --- | --- |
 | `connectTimeoutMs` | `20_000` | Falha a conexão se o WebSocket não abrir dentro deste período. |
-| `defaultQueryTimeoutMs` | `60_000` | Tempo máximo para esperar uma resposta de query IQ. |
+| `defaultQueryTimeoutMs` | `60_000` | Tempo máximo para esperar uma resposta de query IQ. Se o WhatsApp recusar uma leitura com `429`, o Baileys pausa esse tipo de requisição e pergunta até mais duas vezes. |
 | `keepAliveIntervalMs` | `30_000` | Intervalo entre os pings de keep-alive. Se um ping não puder ser enviado, ou se o WhatsApp não responder dentro desse intervalo mais 5 segundos, a conexão fecha com `DisconnectReason.connectionLost` (408), para você reconectar. |
 | `retryRequestDelayMs` | `250` | Delay entre requisições sucessivas de reentrega. |
 

@@ -340,6 +340,19 @@ Return one message or, in direct chats, one per device with `recipientJid` set. 
 
 A `CacheStore` for [scheduled messages](/concepts/events#scheduled-messages) still waiting for their key, for keys that arrived before their message, and for messages you [scheduled](/messaging/sending-messages#scheduled-message) from this socket, so they can be emitted when posted or unscheduled later. The default cache keeps entries for 30 days, like WhatsApp Web. A store you pass in has to expire its own entries. The default is in memory, so a message waiting during a restart stays encrypted. Pass a persistent store if you want those revealed too.
 
+### `sendPacing`
+
+Slows down sending. A quiet chat gets `chatBurst` messages at once, then one every `chatIntervalMs`, and all chats together get `maxPerMinute`. The rest waits, and messages to one chat keep their order. Resends don't wait. It is off by default, and `{}` uses the values below.
+
+```typescript
+const sock = makeWASocket({
+  auth: state,
+  sendPacing: { chatBurst: 12, chatIntervalMs: 1_500, maxPerMinute: 60 },
+})
+```
+
+WhatsApp doesn't publish its limits, so these values are only a starting point. No pace makes unwanted messages safe.
+
 ---
 
 ## Group performance
@@ -427,7 +440,7 @@ The group setting and the list of admins come from [`cachedGroupMetadata`](#cach
 | Option | Default | Description |
 |---|---|---|
 | `connectTimeoutMs` | `20_000` | Fails the connection if the WebSocket does not open within this window. |
-| `defaultQueryTimeoutMs` | `60_000` | Maximum time to wait for a response to any IQ query. Set to `undefined` to disable. |
+| `defaultQueryTimeoutMs` | `60_000` | Maximum time to wait for a response to any IQ query. If WhatsApp refuses a read with `429`, Baileys pauses that kind of request and asks up to two more times. Set to `undefined` to disable. |
 | `keepAliveIntervalMs` | `30_000` | Interval between keep-alive pings. If a ping can't be sent, or WhatsApp doesn't answer it within this interval plus 5 seconds, the connection closes with `DisconnectReason.connectionLost` (408), so you can reconnect. |
 | `retryRequestDelayMs` | `250` | Delay between successive retry requests for failed messages. |
 

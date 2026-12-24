@@ -446,7 +446,9 @@ describe('defaultReconnectPolicy', () => {
 
 	it.each([
 		DisconnectReason.loggedOut,
+		DisconnectReason.tempBanned,
 		DisconnectReason.forbidden,
+		DisconnectReason.banned,
 		DisconnectReason.connectionReplaced,
 		DisconnectReason.multideviceMismatch
 	])('stops on %s', statusCode => {

@@ -1,7 +1,7 @@
 {
   "name": "@invulnerabile/baileys",
   "type": "module",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "baseVersion": "7.3.0",
   "description": "TypeScript library for the WhatsApp Web API, maintained by Horus",
   "keywords": [

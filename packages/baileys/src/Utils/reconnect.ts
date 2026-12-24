@@ -4,7 +4,9 @@ import { DisconnectReason } from '../Types'
 /** Status codes after which reconnecting cannot help: the session is gone or another client took over. */
 const FATAL_STATUS_CODES = new Set<number>([
 	DisconnectReason.loggedOut,
+	DisconnectReason.tempBanned,
 	DisconnectReason.forbidden,
+	DisconnectReason.banned,
 	DisconnectReason.connectionReplaced,
 	DisconnectReason.multideviceMismatch
 ])
@@ -14,7 +16,7 @@ const MAX_BACKOFF_MS = 30_000
 /**
  * The reconnect policy sockets created with `autoConnect: false` use by default.
  * - restart required (515, sent after pairing): reconnect at once
- * - logged out, forbidden, replaced by another client, multi-device mismatch: stop
+ * - logged out, banned, forbidden, replaced by another client, multi-device mismatch: stop
  * - closed by `disconnect()` or `logout()`: stop
  * - not paired yet (for example the QR codes ran out): stop, so a QR loop does not run forever
  * - anything else: back off 1 s, 2 s, 4 s ... up to 30 s, plus up to 250 ms of jitter

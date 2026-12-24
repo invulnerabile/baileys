@@ -1,10 +1,10 @@
 # @invulnerabile/baileys
 
-[![npm](https://img.shields.io/npm/v/@invulnerabile/baileys?color=b81414&labelColor=1c1c1c)](https://www.npmjs.com/package/@invulnerabile/baileys)
+[![release](https://img.shields.io/github/v/release/invulnerabile/baileys?color=b81414&labelColor=1c1c1c)](https://github.com/invulnerabile/baileys/releases)
 [![node](https://img.shields.io/badge/node-%E2%89%A5%2020-b81414?labelColor=1c1c1c)](https://nodejs.org)
 [![license](https://img.shields.io/badge/license-Apache--2.0-b81414?labelColor=1c1c1c)](#license)
 
-[npm](https://www.npmjs.com/package/@invulnerabile/baileys) · [GitHub](https://github.com/invulnerabile/baileys) · [Issues](https://github.com/invulnerabile/baileys/issues)
+[Download](https://github.com/invulnerabile/baileys/releases) · [GitHub](https://github.com/invulnerabile/baileys) · [Issues](https://github.com/invulnerabile/baileys/issues)
 
 A TypeScript library for WhatsApp Web: it links to an account as a device, like WhatsApp Web does, and talks to WhatsApp over a WebSocket. There is no browser involved.
 
@@ -46,9 +46,21 @@ It is a fork of [WhiskeySockets/Baileys](https://github.com/WhiskeySockets/Baile
 
 ## Install
 
+The library is on [GitHub Releases](https://github.com/invulnerabile/baileys/releases), not on npm. Install it from the link:
+
 ```bash
-npm install @invulnerabile/baileys
+npm install --allow-remote=root https://github.com/invulnerabile/baileys/releases/download/1.0.1/invulnerabile-baileys-1.0.1.tgz
 ```
+
+npm 12 refuses packages from a link without `--allow-remote=root`. To avoid typing it at every install, put `allow-remote=root` in the `.npmrc` file of your project.
+
+Or download `invulnerabile-baileys-1.0.1.tgz` from the release and install the file:
+
+```bash
+npm install ./invulnerabile-baileys-1.0.1.tgz
+```
+
+The "Source code" archives of a release aren't compiled, so they can't be installed this way.
 
 You need:
 
@@ -58,7 +70,7 @@ You need:
 If your code imports `baileys` or `@whiskeysockets/baileys` and you don't want to change it, install this package under that name:
 
 ```bash
-npm install baileys@npm:@invulnerabile/baileys
+npm install --allow-remote=root baileys@https://github.com/invulnerabile/baileys/releases/download/1.0.1/invulnerabile-baileys-1.0.1.tgz
 ```
 
 The [calls](#calls) module imports the library by its real name, so install it as `@invulnerabile/baileys` if you use calls.
@@ -96,8 +108,10 @@ npm install sharp link-preview-js audio-decode
 
 ## Quick start
 
+After [installing the library](#install), add the package that draws the QR code:
+
 ```bash
-npm install @invulnerabile/baileys qrcode-terminal
+npm install qrcode-terminal
 ```
 
 Save this as `bot.mjs`:
@@ -1343,7 +1357,7 @@ await sock.relayMessage(
 
 ## Calls
 
-Calls are included, under `/voip`. The module is [baileys-voip](https://www.npmjs.com/package/baileys-voip) 0.1.3 with two helpers added: `callsOf()` and `createPhotoResource()`. You need FFmpeg installed, with libx264 for video.
+Calls are included, under `/voip`. The module is [baileys-voip](https://github.com/WhiskeySockets/Baileys/tree/master/packages/voip) 0.1.3 with two helpers added: `callsOf()` and `createPhotoResource()`. You need FFmpeg installed, with libx264 for video.
 
 Call someone and play a file:
 
@@ -1421,7 +1435,7 @@ const link = await manager.createCallLink("video");
 await manager.joinCallLink(link.url, { video: true });
 ```
 
-In a call you can also use `setMuted()`, `startVideo()`, `invite(jid)`, `raiseHand()` and `react('👍')`. The [baileys-voip guide](https://www.npmjs.com/package/baileys-voip) lists everything. There, replace the imports with `@invulnerabile/baileys/voip`.
+In a call you can also use `setMuted()`, `startVideo()`, `invite(jid)`, `raiseHand()` and `react('👍')`. The [baileys-voip guide](https://github.com/WhiskeySockets/Baileys/tree/master/packages/voip) lists everything. There, replace the imports with `@invulnerabile/baileys/voip`.
 
 If you only need to refuse calls, you don't need the module:
 
@@ -1761,7 +1775,7 @@ Report problems in the [issues](https://github.com/invulnerabile/baileys/issues)
 
 Made by [Horus](https://github.com/invulnerabile), with code and documentation written together with [Claude](https://claude.com/claude-code).
 
-This project exists thanks to [Baileys](https://github.com/WhiskeySockets/Baileys) by Rajeh Taher and WhiskeySockets, on which it is based, and to the people who contributed to it. Calls come from [baileys-voip](https://www.npmjs.com/package/baileys-voip), by the same authors.
+This project exists thanks to [Baileys](https://github.com/WhiskeySockets/Baileys) by Rajeh Taher and WhiskeySockets, on which it is based, and to the people who contributed to it. Calls come from [baileys-voip](https://github.com/WhiskeySockets/Baileys/tree/master/packages/voip), by the same authors.
 
 ## Disclaimer
 

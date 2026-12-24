@@ -1282,6 +1282,53 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	}
 
 	/**
+	 * Accounts linked before Baileys kept the salt already synced the setting that carries it, and WhatsApp doesn't
+	 * send it again. Read the settings once more, only for the salt: nothing else is saved or reported.
+	 */
+	const findNctSalt = async () => {
+		if (authState.creds.nctSalt?.length || authState.creds.nctSaltChecked) return
+
+		const connection = appStateConnection
+		const name = 'regular_high'
+		let state = newLTHashState()
+		let nctSalt: Uint8Array | null | undefined
+		for (let more = true; more; ) {
+			const first = !state.version
+			const reply = await appStateQuery({
+				tag: 'collection',
+				attrs: { name, version: String(state.version), return_snapshot: String(first) }
+			})
+			const { [name]: page } = await extractSyncdPatches(reply, downloadOptions, getMediaHost())
+			if (!page) throw new Boom('missing app-state collection in query response', { statusCode: 502 })
+
+			const next = await applyAppStatePage(
+				name,
+				page,
+				state,
+				ids => Promise.resolve(authState.keys.get('app-state-sync-key', ids)),
+				downloadOptions,
+				getMediaHost(),
+				appStateMacVerification
+			)
+			if (!isAppStateConnectionActive(connection)) return
+			for (const { operation, syncAction, index } of Object.values(next.mutations)) {
+				if (index[0] !== 'nct_salt_sync') continue
+				const removed = operation === proto.SyncdMutation.SyncdOperation.REMOVE
+				nctSalt = removed ? undefined : syncAction.value?.nctSaltSyncAction?.salt
+			}
+
+			more = page.hasMorePatches
+			if (more && next.state.version <= state.version) {
+				throw new Boom('app-state pagination did not advance', { statusCode: 502 })
+			}
+
+			state = next.state
+		}
+
+		ev.emit('creds.update', { nctSaltChecked: true, ...(nctSalt?.length ? { nctSalt } : {}) })
+	}
+
+	/**
 	 * fetch the profile picture of a user/group
 	 * type = "preview" for a low res picture
 	 * type = "image for the high res picture"
@@ -2079,6 +2126,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			logger.info('Reconnection with existing sync data, skipping history sync wait. Transitioning to Online.')
 			syncState = SyncState.Online
 			setTimeout(() => ev.flush(), 0)
+			findNctSalt().catch(err => logger.warn({ err }, 'could not look for the NCT salt'))
 			return
 		}
 

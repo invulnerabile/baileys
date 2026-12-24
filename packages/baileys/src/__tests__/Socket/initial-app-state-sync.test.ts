@@ -280,6 +280,90 @@ describe('initial app-state sync when history sync is disabled or skipped (#1957
 		expect(events).toEqual(['contacts.upsert', 'counter', 'chats.delete', 'chats.clear'])
 	})
 
+	describe('NCT salt of an account that was linked before', () => {
+		const { SET, REMOVE } = proto.SyncdMutation.SyncdOperation
+		const salt = Buffer.alloc(32, 9)
+
+		/** the server's answers: one page per list of [operation, index, action] */
+		const answerWith = async (...pages: [proto.SyncdMutation.SyncdOperation, string[], proto.ISyncActionValue][][]) => {
+			store['app-state-sync-key'] = { [SYNC_KEY_ID]: syncKey }
+			let state = newLTHashState()
+			const replies: BinaryNode[][] = []
+			for (const page of pages) {
+				const patches: BinaryNode[] = []
+				for (const [operation, index, syncAction] of page) {
+					const next = await encodeSyncdPatch(
+						{ type: 'regular_high', apiVersion: 6, operation, index, syncAction },
+						SYNC_KEY_ID,
+						state,
+						async () => syncKey
+					)
+					state = next.state
+					const content = proto.SyncdPatch.encode({ ...next.patch, version: { version: state.version } }).finish()
+					patches.push({ tag: 'patch', attrs: {}, content })
+				}
+
+				replies.push(patches)
+			}
+
+			query.mockImplementation(async node => {
+				const reply = emptyCollectionReply(node)
+				const collection = getBinaryNodeChild(getBinaryNodeChild(reply, 'sync'), 'collection')!
+				collection.content = replies.shift()
+				collection.attrs.has_more_patches = String(replies.length > 0)
+				return reply
+			})
+		}
+
+		const reconnect = async () => {
+			ev.emit('connection.update', { receivedPendingNotifications: true })
+			await new Promise(resolve => setTimeout(resolve, 100))
+		}
+
+		it('is read once, without reporting or saving the other settings', async () => {
+			setup({ accountSyncCounter: 1 })
+			await answerWith(
+				[[SET, ['contact', PEER], { contactAction: { fullName: 'Peer' } }]],
+				[[SET, ['nct_salt_sync'], { nctSaltSyncAction: { salt } }]]
+			)
+			const contacts = jest.fn()
+			ev.on('contacts.upsert', contacts)
+
+			await reconnect()
+			expect(appStateQueriedCollections()).toEqual(['regular_high', 'regular_high'])
+			expect(Buffer.from(creds.nctSalt!)).toEqual(salt)
+			expect(contacts).not.toHaveBeenCalled()
+			expect(store['app-state-sync-version']).toBeUndefined()
+
+			query.mockClear()
+			endConnection()
+			setupSocket({})
+			await reconnect()
+			expect(appStateQueriedCollections()).toEqual([])
+		})
+
+		it('is not taken from a setting that was removed, nor searched again', async () => {
+			setup({ accountSyncCounter: 1 })
+			await answerWith([
+				[SET, ['nct_salt_sync'], { nctSaltSyncAction: { salt } }],
+				[REMOVE, ['nct_salt_sync'], { nctSaltSyncAction: { salt } }]
+			])
+			await reconnect()
+			expect(creds.nctSalt).toBeUndefined()
+			expect(creds.nctSaltChecked).toBe(true)
+		})
+
+		it('is searched again on the next connection if the search failed', async () => {
+			setup({ accountSyncCounter: 1 })
+			query.mockImplementation(async () => {
+				throw new Error('offline')
+			})
+			await reconnect()
+			expect(creds.nctSaltChecked).toBeUndefined()
+			expect(ev.isBuffering()).toBe(false)
+		})
+	})
+
 	it('stars every message of the list', async () => {
 		store['app-state-sync-key'] = { [SYNC_KEY_ID]: syncKey }
 		const { sock } = setup({ accountSyncCounter: 1 })
@@ -327,6 +411,7 @@ describe('initial app-state sync when history sync is disabled or skipped (#1957
 
 	it('does not run full initial app-state sync on reconnect when accountSyncCounter > 0', async () => {
 		setup({ accountSyncCounter: 1, shouldSyncHistoryMessage: () => false })
+		creds.nctSaltChecked = true
 
 		ev.emit('connection.update', { receivedPendingNotifications: true })
 		await new Promise(resolve => setTimeout(resolve, 60))

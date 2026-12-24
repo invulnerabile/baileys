@@ -101,7 +101,7 @@ With `autoConnect: false`, the `reconnect` option decides what happens after a d
 `defaultReconnectPolicy` does this:
 
 - `restartRequired` (515), which WhatsApp sends after pairing: reconnect at once
-- `loggedOut` (401), `forbidden` (403), `multideviceMismatch` (411) and `connectionReplaced` (440): stop
+- `loggedOut` (401), `tempBanned` (402), `forbidden` (403), `banned` (406), `multideviceMismatch` (411) and `connectionReplaced` (440): stop
 - a close from `disconnect()` or `logout()`: stop
 - the account is not paired yet, for example the QR codes ran out: stop
 - anything else: wait 1 s, 2 s, 4 s and so on, up to 30 s, plus up to 250 ms of jitter
@@ -175,7 +175,9 @@ sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
 | `connectionClosed` | 428 | The connection was closed, for example by `disconnect()` |
 | `connectionLost` / `timedOut` | 408 | The connection dropped or a keep-alive went unanswered. Reconnect. |
 | `loggedOut` | 401 | This device was removed. Pair again. |
+| `tempBanned` | 402 | The account is banned for a while. Do not reconnect. |
 | `forbidden` | 403 | Do not reconnect. |
+| `banned` | 406 | The account is banned. Do not reconnect. |
 | `multideviceMismatch` | 411 | Do not reconnect. |
 | `connectionReplaced` | 440 | Another client opened a session with the same credentials. Do not reconnect. |
 | `badSession` | 500 | WhatsApp reported an internal error. Reconnect with backoff. |
@@ -183,6 +185,21 @@ sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
 | `restartRequired` | 515 | Sent after pairing. Reconnect at once. |
 
 See [Stream error status codes](/authentication/session-management#stream-error-status-codes) for how Baileys maps WhatsApp's stream errors to these codes.
+
+### Bans
+
+`getBanInfo` reads a ban from the error that closed the connection. It returns `undefined` for any other reason to disconnect.
+
+```typescript
+import { getBanInfo, TempBanReason } from 'baileys'
+
+sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
+  const ban = connection === 'close' && getBanInfo(lastDisconnect?.error)
+  if (!ban) return
+  if (ban.permanent) console.log('banned, ask for a review from the app on the phone')
+  else console.log('banned for', ban.durationMs, 'ms:', TempBanReason[ban.reason ?? 0] ?? ban.reason)
+})
+```
 
 ## Account limits
 

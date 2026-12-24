@@ -99,6 +99,20 @@ describe('processMessage history sync isLatest (#2005)', () => {
 		])
 	})
 
+	it('keeps the NCT salt in the credentials and out of the event', async () => {
+		const { ctx, creds, historyEvents } = makeCtx()
+		const syncType = proto.HistorySync.HistorySyncType.PUSH_NAME
+		const nctSalt = Buffer.alloc(32, 5)
+		const payload = deflateSync(proto.HistorySync.encode({ syncType, nctSalt }).finish())
+
+		await processMessage(makeHistoryNotificationMsg('h1', syncType, payload), ctx)
+		await processMessage(makeHistoryNotificationMsg('h2', syncType), ctx)
+
+		expect(Buffer.from(creds.nctSalt!)).toEqual(nctSalt)
+		expect(historyEvents).toHaveLength(2)
+		expect(historyEvents[0]).not.toHaveProperty('nctSalt')
+	})
+
 	it('does not pollute processedHistoryMessages when downloading/inflating a history chunk fails', async () => {
 		const { ctx, creds, historyEvents } = makeCtx()
 

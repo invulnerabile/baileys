@@ -122,7 +122,14 @@ import {
 	SCHEDULED_MESSAGE_RETENTION_SECONDS,
 	sentScheduledMessageCacheKey
 } from '../Utils/scheduled-messages'
-import { isRegularUser, issueTcTokenIfNeeded, isTcTokenExpired, resolveTcTokenJid } from '../Utils/tc-token-utils'
+import { makeSendPacer } from '../Utils/send-pacer'
+import {
+	generateCsToken,
+	isRegularUser,
+	issueTcTokenIfNeeded,
+	isTcTokenExpired,
+	resolveTcTokenJid
+} from '../Utils/tc-token-utils'
 import {
 	areJidsSameUser,
 	assertNodeErrorFree,
@@ -2911,6 +2918,21 @@ export const makeMessagesSocket = (
 					attrs: {},
 					content: tcTokenBuffer
 				})
+			} else if (
+				is1on1Send &&
+				!tcTokenBuffer?.length &&
+				sock.serverProps.privacyTokenOn1to1 &&
+				authState.creds.nctSalt?.length &&
+				meLid &&
+				isLidUser(tcTokenJid) &&
+				isRegularUser(tcTokenJid) &&
+				!areJidsSameUser(tcTokenJid, meLid)
+			) {
+				;(stanza.content as BinaryNode[]).push({
+					tag: 'cstoken',
+					attrs: {},
+					content: generateCsToken(authState.creds.nctSalt, tcTokenJid)
+				})
 			}
 
 			if (additionalNodes && additionalNodes.length > 0) {
@@ -3088,13 +3110,18 @@ export const makeMessagesSocket = (
 		])
 	}
 
-	const relayInOrder = (...[jid, message, options]: Parameters<typeof relayMessageInternal>) => {
-		if (isJidGroup(jid) || isJidStatusBroadcast(jid)) {
-			// Keep sender-key chain order and sender-key memory updates in wire order per group.
-			return groupRelayMutex.mutex(jid, () => relayMessageInternal(jid, message, options))
-		}
+	const waitForTurn = config.sendPacing && makeSendPacer(config.sendPacing)
 
-		return relayMessageInternal(jid, message, options)
+	const relayInOrder = (...[jid, message, options]: Parameters<typeof relayMessageInternal>): Promise<string> => {
+		const relay = () =>
+			isJidGroup(jid) || isJidStatusBroadcast(jid)
+				? // Keep sender-key chain order and sender-key memory updates in wire order per group.
+					groupRelayMutex.mutex(jid, () => relayMessageInternal(jid, message, options))
+				: relayMessageInternal(jid, message, options)
+
+		// a resend belongs to a message that already waited, and peer messages only go to our own phone
+		if (!waitForTurn || options.participant || options.additionalAttributes?.category === 'peer') return relay()
+		return waitForTurn(jidNormalizedUser(jid)).then(relay)
 	}
 
 	const relayMessage = (

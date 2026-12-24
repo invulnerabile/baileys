@@ -816,7 +816,7 @@ const processMessage = async (
 					)
 
 					if (process) {
-						const data = await downloadAndProcessHistorySyncNotification(
+						const { nctSalt, ...data } = await downloadAndProcessHistorySyncNotification(
 							histNotification,
 							options,
 							logger,
@@ -834,6 +834,7 @@ const processMessage = async (
 
 						await storeTcTokensFromHistorySync(data.chats, signalRepository, keyStore, logger)
 						messageSecretStore?.rememberMessages(data.messages)
+						if (nctSalt?.length) ev.emit('creds.update', { nctSalt })
 
 						// decided together with the update below, so a chunk that failed or one processed
 						// at the same time can't take or repeat the flag

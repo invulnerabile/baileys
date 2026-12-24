@@ -12,6 +12,7 @@ import {
 	jidDecode,
 	jidNormalizedUser
 } from '../WABinary'
+import { hmacSign } from './crypto'
 import { unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
 
@@ -168,6 +169,13 @@ export async function resolveIssuanceJid(
 
 	return jid
 }
+
+/**
+ * The token for someone who hasn't given us a tctoken yet, so WhatsApp can tell that a real client wrote it
+ * (WAWebMsgCreateFanoutStanza: genCsTokenBody).
+ */
+export const generateCsToken = (nctSalt: Uint8Array, recipientLid: string) =>
+	hmacSign(Buffer.from(jidNormalizedUser(recipientLid)), nctSalt)
 
 type TcTokenParams = {
 	jid: string

@@ -443,6 +443,15 @@ describe('processSyncAction', () => {
 		})
 	})
 
+	describe('nctSaltSyncAction', () => {
+		it('keeps the salt, and ignores an empty one', () => {
+			const salt = new Uint8Array([1, 2, 3])
+			processSyncAction(createSyncAction({ nctSaltSyncAction: { salt } }, ['nct_salt_sync']), ev, mockMe)
+			processSyncAction(createSyncAction({ nctSaltSyncAction: {} }, ['nct_salt_sync']), ev, mockMe)
+			expect(ev.emittedEvents).toEqual([{ event: 'creds.update', data: { nctSalt: salt } }])
+		})
+	})
+
 	describe('REMOVE operation', () => {
 		const remove = (action: proto.ISyncActionValue, index: string[]): ChatMutation => ({
 			...createSyncAction(action, index),
@@ -476,6 +485,12 @@ describe('processSyncAction', () => {
 				logger
 			)
 			expect(ev.emit).not.toHaveBeenCalled()
+		})
+
+		it('forgets the NCT salt', () => {
+			const action = { nctSaltSyncAction: { salt: new Uint8Array([1]) } }
+			processSyncAction(remove(action, ['nct_salt_sync']), ev, mockMe, undefined, logger)
+			expect(ev.emittedEvents).toEqual([{ event: 'creds.update', data: { nctSalt: undefined } }])
 		})
 
 		it('does not reapply an archive REMOVE tombstone', () => {

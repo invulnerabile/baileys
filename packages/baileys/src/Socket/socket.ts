@@ -78,6 +78,10 @@ import { USyncQuery, USyncUser } from '../WAUSync/'
 import { WebSocketClient } from './Client'
 import { executeWMexQuery } from './mex.js'
 
+const RATE_LIMIT_CODE = 429
+const RATE_LIMIT_DELAY_MS = 2000
+const MAX_RATE_LIMIT_RETRIES = 2
+
 /**
  * Connects to WA servers and performs:
  * - simple queries (no retry mechanism, wait for connection establishment)
@@ -326,8 +330,7 @@ export const makeSocket = (config: SocketConfig) => {
 	const waitForMessage = <T>(msgId: string, timeoutMs = defaultQueryTimeoutMs): Promise<T> =>
 		waitForMessageInternal<T>(msgId, timeoutMs)
 
-	/** send a query, and wait for its response. auto-generates message ID if not provided */
-	const query = async (node: BinaryNode, timeoutMs?: number) => {
+	const sendQuery = async (node: BinaryNode, timeoutMs?: number) => {
 		if (!node.attrs.id) {
 			node.attrs.id = generateMessageTag()
 		}
@@ -353,6 +356,33 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		return result
+	}
+
+	/** until when each kind of request has to wait, after WhatsApp said there were too many */
+	const rateLimitedUntil = new Map<string | undefined, number>()
+
+	/**
+	 * send a query, and wait for its response. auto-generates message ID if not provided.
+	 * When WhatsApp answers a read with 429, it and the other reads of that kind wait before asking again.
+	 */
+	const query = async (node: BinaryNode, timeoutMs?: number): Promise<BinaryNode> => {
+		if (node.tag !== 'iq' || node.attrs.type !== 'get') return sendQuery(node, timeoutMs)
+
+		const kind = node.attrs.xmlns
+		for (let retry = 0; ; retry++) {
+			const wait = (rateLimitedUntil.get(kind) ?? 0) - Date.now()
+			// spread out, or every waiting read would go out at the same moment
+			if (wait > 0) await delay(wait + Math.random() * RATE_LIMIT_DELAY_MS)
+
+			try {
+				return await sendQuery(node, timeoutMs)
+			} catch (error) {
+				if (!(error instanceof Boom) || error.data !== RATE_LIMIT_CODE || retry >= MAX_RATE_LIMIT_RETRIES) throw error
+				logger.warn({ kind, retry }, 'too many requests, waiting before asking again')
+				rateLimitedUntil.set(kind, Date.now() + RATE_LIMIT_DELAY_MS * 2 ** retry)
+				node = { ...node, attrs: { ...node.attrs, id: generateMessageTag() } }
+			}
+		}
 	}
 
 	// --- media_conn machinery ---

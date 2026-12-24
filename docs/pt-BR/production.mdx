@@ -63,9 +63,10 @@ Com `autoConnect: false`, a `defaultReconnectPolicy` aplica essas regras para vo
 | `500`, `503` | `badSession`, `unavailableService` | Reconecte com backoff. São erros do servidor, então mantenha a sessão. |
 | `440` | `connectionReplaced` | Pare. Encontre o outro processo que usa esta sessão. |
 | `401` | `loggedOut` | Pare. Apague a sessão e pareie o número de novo. |
+| `402`, `406` | `tempBanned`, `banned` | Pare. O WhatsApp baniu a conta, e [`getBanInfo`](/pt-BR/concepts/connection#banimentos) diz o motivo. |
 | `403`, `411` | `forbidden`, `multideviceMismatch` | Pare e avise alguém. Reconectar não ajuda. |
 
-Crie alertas para `401`, `403`, `411` e `440`. Todos precisam que alguém olhe. Veja [Códigos de status de erros de stream](/pt-BR/authentication/session-management#códigos-de-status-de-erros-de-stream) para saber o que o WhatsApp envia em cada caso.
+Crie alertas para `401`, `402`, `403`, `406`, `411` e `440`. Todos precisam que alguém olhe. Veja [Códigos de status de erros de stream](/pt-BR/authentication/session-management#códigos-de-status-de-erros-de-stream) para saber o que o WhatsApp envia em cada caso.
 
 ### Entregue ao Baileys suas mensagens e os metadados de grupos
 
@@ -78,7 +79,7 @@ Os dois estão em [Configuração do socket](/pt-BR/concepts/socket-config#confi
 
 Coloque as mensagens de saída em uma fila durável e envie a partir de um worker, para que uma queda do processo ou da conexão não as perca. Salve o ID da mensagem e um status junto com cada job, e atualize o status a partir de `messages.update`. O ID sozinho não prova que a mensagem foi enviada: se o worker cair durante um envio, o resultado é desconhecido, então decida se esse job deve ser enviado de novo ou verificado antes.
 
-Mantenha uma fila por número, com ritmo próprio. Comece devagar com um número novo, escreva para quem espera receber suas mensagens e aumente o volume aos poucos. Nenhum ritmo torna seguras as mensagens indesejadas: os destinatários denunciam, e o WhatsApp bane o número.
+Mantenha uma fila por número, com ritmo próprio. [`sendPacing`](/pt-BR/concepts/socket-config#sendpacing) pode manter o ritmo por você. Comece devagar com um número novo, escreva para quem espera receber suas mensagens e aumente o volume aos poucos. Nenhum ritmo torna seguras as mensagens indesejadas: os destinatários denunciam, e o WhatsApp bane o número.
 
 ### Planeje as atualizações
 

@@ -1084,6 +1084,8 @@ export const processSyncAction = (
 			ev.emit('contacts.update', [{ id, name: undefined, notify: undefined }])
 		} else if (type === 'lid_contact' && id) {
 			ev.emit('contacts.update', [{ id, name: undefined }])
+		} else if (type === 'nct_salt_sync') {
+			ev.emit('creds.update', { nctSalt: undefined })
 		}
 
 		return
@@ -1314,6 +1316,9 @@ export const processSyncAction = (
 			setting: 'channelsPersonalisedRecommendation',
 			value: action.privacySettingChannelsPersonalisedRecommendationAction
 		})
+	} else if (action?.nctSaltSyncAction) {
+		const { salt } = action.nctSaltSyncAction
+		if (salt?.length) ev.emit('creds.update', { nctSalt: salt })
 	} else {
 		logger?.debug({ syncAction, id }, 'unprocessable update')
 	}

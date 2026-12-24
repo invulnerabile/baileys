@@ -1,8 +1,9 @@
 import { jest } from '@jest/globals'
+import { createHmac } from 'node:crypto'
 import P from 'pino'
 import { proto } from 'protococktail'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import { type SignalDataTypeMap, WAMessageAddressingMode } from '../../Types'
+import { type SendPacing, type SignalDataTypeMap, WAMessageAddressingMode } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 /** In-memory socket client: never connects, records every frame the socket sends */
@@ -70,6 +71,9 @@ type SetupOptions = {
 	lidToPn?: Record<string, string>
 	meUsername?: string
 	usernameContactDisplay?: boolean
+	nctSalt?: Uint8Array
+	tcToken?: Buffer
+	sendPacing?: SendPacing
 }
 
 const setupSocket = async (opts: SetupOptions = {}) => {
@@ -83,6 +87,7 @@ const setupSocket = async (opts: SetupOptions = {}) => {
 
 	const creds = initAuthCreds()
 	creds.me = { id: ME_PN, lid: ME_LID, name: 'Me', username: opts.meUsername }
+	creds.nctSalt = opts.nctSalt
 
 	const usyncSpy = jest.fn(async () => undefined)
 	let getLIDForPNSpy:
@@ -94,6 +99,7 @@ const setupSocket = async (opts: SetupOptions = {}) => {
 		logger: P({ level: 'silent' }),
 		markOnlineOnConnect: false,
 		fireInitQueries: false,
+		sendPacing: opts.sendPacing,
 		auth: {
 			creds,
 			keys: {
@@ -110,7 +116,10 @@ const setupSocket = async (opts: SetupOptions = {}) => {
 					if (type === 'tctoken') {
 						// prevent background tctoken issuance IQ
 						return Object.fromEntries(
-							ids.map(id => [id, { token: Buffer.alloc(0), senderTimestamp: Math.floor(Date.now() / 1000) }])
+							ids.map(id => {
+								const now = Math.floor(Date.now() / 1000)
+								return [id, { token: opts.tcToken ?? Buffer.alloc(0), timestamp: String(now), senderTimestamp: now }]
+							})
 						) as { [id: string]: SignalDataTypeMap[T] }
 					}
 
@@ -179,6 +188,76 @@ const setupSocket = async (opts: SetupOptions = {}) => {
 
 	return { sock, relayAndCapture, teardown, usyncSpy, getLIDForPNSpy: () => getLIDForPNSpy! }
 }
+
+describe('sendPacing', () => {
+	const sendPacing = { chatBurst: 1, chatIntervalMs: 150 }
+	const lidToPn = { [PEER_LID]: PEER_PN }
+
+	it('makes the next message to the chat wait, but not a resend', async () => {
+		const { relayAndCapture, teardown } = await setupSocket({ sendPacing, lidToPn })
+		try {
+			const start = Date.now()
+			await relayAndCapture(PEER_LID)
+			await relayAndCapture(PEER_LID, undefined, { participant: { jid: PEER_LID_DEVICE, count: 1 } })
+			expect(Date.now() - start).toBeLessThan(140)
+			await relayAndCapture(PEER_LID)
+			expect(Date.now() - start).toBeGreaterThanOrEqual(149)
+		} finally {
+			await teardown()
+		}
+	})
+})
+
+describe('cstoken on 1:1 sends (genCsTokenBody)', () => {
+	const nctSalt = new Uint8Array(32).fill(7)
+	const expected = createHmac('sha256', nctSalt).update(PEER_LID).digest()
+	const tokensOf = (stanza: BinaryNode) =>
+		(stanza.content as BinaryNode[]).filter(({ tag }) => tag === 'cstoken' || tag === 'tctoken')
+
+	const send = async (
+		opts: SetupOptions,
+		jid: string,
+		relayOpts: Parameters<Awaited<ReturnType<typeof setupSocket>>['relayAndCapture']>[2] = {},
+		privacyTokenOn1to1 = true
+	) => {
+		const { sock, relayAndCapture, teardown } = await setupSocket({ lidToPn: { [PEER_LID]: PEER_PN }, ...opts })
+		sock.serverProps.privacyTokenOn1to1 = privacyTokenOn1to1
+		try {
+			return tokensOf(await relayAndCapture(jid, undefined, relayOpts))
+		} finally {
+			await teardown()
+		}
+	}
+
+	it.each([PEER_LID, PEER_PN])('signs the LID of the recipient when writing to %s', async jid => {
+		const tokens = await send({ nctSalt }, jid)
+		expect(tokens.map(({ tag }) => tag)).toEqual(['cstoken'])
+		expect(Buffer.from(tokens[0]!.content as Uint8Array)).toEqual(expected)
+	})
+
+	it('sends only the tctoken when the recipient gave us one', async () => {
+		const tokens = await send({ nctSalt, tcToken: Buffer.from([1, 2, 3]) }, PEER_LID)
+		expect(tokens.map(({ tag }) => tag)).toEqual(['tctoken'])
+	})
+
+	it('sends none without a salt or a known LID, or when the server turned tokens off', async () => {
+		expect(await send({}, PEER_LID)).toEqual([])
+		expect(await send({ nctSalt, lidToPn: {} }, PEER_PN)).toEqual([])
+		expect(await send({ nctSalt }, PEER_LID, {}, false)).toEqual([])
+	})
+
+	it('sends none to groups, bots, the official account, ourselves or our own phone', async () => {
+		for (const jid of [GROUP_JID, BOT_PN, AI_HUB_LID, PSA_JID, ME_LID_BARE]) {
+			expect(await send({ nctSalt }, jid)).toEqual([])
+		}
+
+		expect(await send({ nctSalt }, PEER_LID, { additionalAttributes: { category: 'peer' } })).toEqual([])
+	})
+
+	it('sends none when a message is sent again to one device', async () => {
+		expect(await send({ nctSalt }, PEER_LID, { participant: { jid: PEER_LID_DEVICE, count: 1 } })).toEqual([])
+	})
+})
 
 describe('1:1 send peer_recipient_* attributes (WAWebSendMsgCreateFanoutStanza / WAWebSendMsgCreateDeviceStanza)', () => {
 	describe('initial 1:1 fanout sends to @lid', () => {

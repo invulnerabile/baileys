@@ -132,6 +132,10 @@ export type AuthenticationCreds = SignalCreds & {
 	lastPropHash: string | undefined
 	/** Tells WhatsApp which server to connect this device to. */
 	routingInfo: Buffer | undefined
+	/** The secret WhatsApp gave the account for the token that goes with the first message to someone. */
+	nctSalt?: Uint8Array
+	/** Whether the synced settings were already searched for `nctSalt`. */
+	nctSaltChecked?: boolean
 	/** A place for your own data. Baileys doesn't read it. */
 	additionalData?: any | undefined
 }

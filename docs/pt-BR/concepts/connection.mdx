@@ -101,7 +101,7 @@ Com `autoConnect: false`, a opção `reconnect` decide o que acontece depois de 
 `defaultReconnectPolicy` faz o seguinte:
 
 - `restartRequired` (515), que o WhatsApp envia depois do pareamento: reconecta na hora
-- `loggedOut` (401), `forbidden` (403), `multideviceMismatch` (411) e `connectionReplaced` (440): para
+- `loggedOut` (401), `tempBanned` (402), `forbidden` (403), `banned` (406), `multideviceMismatch` (411) e `connectionReplaced` (440): para
 - um fechamento por `disconnect()` ou `logout()`: para
 - a conta ainda não está pareada, por exemplo porque os QR codes acabaram: para
 - qualquer outra coisa: espera 1 s, 2 s, 4 s e assim por diante, até 30 s, mais até 250 ms de variação aleatória
@@ -175,7 +175,9 @@ sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
 | `connectionClosed` | 428 | A conexão foi fechada, por exemplo por `disconnect()` |
 | `connectionLost` / `timedOut` | 408 | A conexão caiu ou um keep-alive ficou sem resposta. Reconecte. |
 | `loggedOut` | 401 | Este dispositivo foi removido. Pareie de novo. |
+| `tempBanned` | 402 | A conta está banida por um tempo. Não reconecte. |
 | `forbidden` | 403 | Não reconecte. |
+| `banned` | 406 | A conta está banida. Não reconecte. |
 | `multideviceMismatch` | 411 | Não reconecte. |
 | `connectionReplaced` | 440 | Outro cliente abriu uma sessão com as mesmas credenciais. Não reconecte. |
 | `badSession` | 500 | O WhatsApp informou um erro interno. Reconecte com backoff. |
@@ -183,6 +185,21 @@ sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
 | `restartRequired` | 515 | Enviado depois do pareamento. Reconecte na hora. |
 
 Veja [Códigos de status de erros de stream](/pt-BR/authentication/session-management#códigos-de-status-de-erros-de-stream) para saber como o Baileys converte os erros de stream do WhatsApp nesses códigos.
+
+### Banimentos
+
+`getBanInfo` lê um banimento a partir do erro que fechou a conexão. Ela retorna `undefined` para qualquer outro motivo de desconexão.
+
+```typescript
+import { getBanInfo, TempBanReason } from 'baileys'
+
+sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
+  const ban = connection === 'close' && getBanInfo(lastDisconnect?.error)
+  if (!ban) return
+  if (ban.permanent) console.log('banned, ask for a review from the app on the phone')
+  else console.log('banned for', ban.durationMs, 'ms:', TempBanReason[ban.reason ?? 0] ?? ban.reason)
+})
+```
 
 ## Limites da conta
 

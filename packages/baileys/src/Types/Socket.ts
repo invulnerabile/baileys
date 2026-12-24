@@ -398,6 +398,12 @@ export type SocketConfig = {
 	 */
 	getMessage: (key: WAMessageKey) => Promise<proto.IMessage | undefined>
 
+	/**
+	 * Slows down sending, so the account doesn't write faster than a busy person. Off by default; `{}` uses the
+	 * default pace. WhatsApp doesn't publish its limits, and no pace makes unwanted messages safe.
+	 */
+	sendPacing?: SendPacing
+
 	/** phone numbers or jids of the bot owners, for the `'owner'` target of `hidetag` and `ghost` */
 	owners: () => string[]
 
@@ -415,6 +421,25 @@ export type SocketConfig = {
 		pnToLIDFunc?: (jids: string[]) => Promise<LIDMapping[] | undefined>,
 		onMappingUpdate?: (mapping: LIDMapping) => void
 	) => SignalRepositoryWithLIDStore
+}
+
+/** How fast messages go out. The rest waits, and messages to one chat keep their order. */
+export type SendPacing = {
+	/**
+	 * How many messages in a row a quiet chat gets without waiting.
+	 * @default 12
+	 */
+	chatBurst?: number
+	/**
+	 * After the burst, how long to wait between two messages to the same chat, in milliseconds.
+	 * @default 1500
+	 */
+	chatIntervalMs?: number
+	/**
+	 * How many messages all chats together get in a minute.
+	 * @default 60
+	 */
+	maxPerMinute?: number
 }
 
 /** What a {@link ReconnectPolicy} knows about the connection that closed. */
