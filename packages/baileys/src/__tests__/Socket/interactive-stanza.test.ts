@@ -2,7 +2,7 @@ import { jest } from '@jest/globals'
 import { EventEmitter } from 'node:events'
 import P from 'pino'
 import { proto } from 'protococktail'
-import type { AnyMessageContent } from '../../Types'
+import type { AnyMessageContent, NativeFlowButton, NativeFlowOptions } from '../../Types'
 import { unpadRandomMax16 } from '../../Utils/generics'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren } from '../../WABinary'
 
@@ -67,8 +67,7 @@ describe('interactive message stanzas', () => {
 		creds.platform = undefined
 	})
 
-	const send = async (jid: string, content: AnyMessageContent) => {
-		const sending = sock.sendMessage(jid, content)
+	const nodeOf = async (jid: string, sending: Promise<unknown>) => {
 		// sendMessage waits for the server ack of each stanza
 		const before = sendNode.mock.calls.length
 		for (let i = 0; i < 100 && sendNode.mock.calls.length === before; i++) {
@@ -83,6 +82,8 @@ describe('interactive message stanzas', () => {
 		await sending
 		return node!
 	}
+
+	const send = (jid: string, content: AnyMessageContent) => nodeOf(jid, sock.sendMessage(jid, content))
 
 	const encOf = (jid: string, node: BinaryNode) => {
 		const container = jid === group ? node : getBinaryNodeChild(getBinaryNodeChild(node, 'participants'), 'to')
@@ -109,6 +110,40 @@ describe('interactive message stanzas', () => {
 		return map
 	}
 
+	const list: NativeFlowButton = {
+		type: 'single_select',
+		title: 'Open',
+		sections: [{ title: 'Commands', rows: [{ id: 'menu', title: 'Menu' }] }]
+	}
+	const listFlows: [string, NativeFlowOptions][] = [
+		['a list', { buttons: [list] }],
+		['a sheet of lists', { buttons: [list, list], bottomSheet: { buttonText: 'Open', title: 'Lists' } }],
+		['a reply button and a list', { buttons: [{ type: 'quick_reply', id: 'a', text: 'A' }, list] }]
+	]
+
+	describe.each([peer, group])('to %s', jid => {
+		it.each(listFlows)('sends %s as text with a menu_options biz node', async (_, nativeFlow) => {
+			const node = await send(jid, {
+				interactive: { body: 'Pick', nativeFlow }
+			})
+			expect(node.attrs.type).toBe('text')
+			expect(encOf(jid, node).attrs.mediatype).toBeUndefined()
+			expect(bizOf(node)).toEqual([
+				{
+					tag: 'biz',
+					attrs: {},
+					content: [
+						{
+							tag: 'interactive',
+							attrs: { type: 'native_flow', v: '1' },
+							content: [{ tag: 'native_flow', attrs: { v: '9', name: 'menu_options' } }]
+						}
+					]
+				}
+			])
+		})
+	})
+
 	it.each([peer, group])('sends a native flow message to %s as text with the interactive biz node', async jid => {
 		const node = await send(jid, {
 			interactive: {
@@ -132,6 +167,40 @@ describe('interactive message stanzas', () => {
 				]
 			}
 		])
+	})
+
+	describe.each([peer, group])('relayMessage to %s', jid => {
+		const listMessage: proto.IMessage = {
+			interactiveMessage: { nativeFlowMessage: { buttons: [{ name: 'single_select', buttonParamsJson: '{}' }] } }
+		}
+		const flowOf = (node: BinaryNode) =>
+			bizOf(node).map(
+				biz => getBinaryNodeChild(getBinaryNodeChild(biz, 'interactive'), 'native_flow')?.attrs.name ?? biz.attrs.own
+			)
+
+		it('adds the biz node that phones need', async () => {
+			expect(flowOf(await nodeOf(jid, sock.relayMessage(jid, listMessage, {})))).toEqual(['menu_options'])
+		})
+
+		it('keeps the other nodes next to it', async () => {
+			const node = await nodeOf(
+				jid,
+				sock.relayMessage(jid, listMessage, { additionalNodes: [{ tag: 'x', attrs: {} }] })
+			)
+			expect(flowOf(node)).toEqual(['menu_options'])
+			expect(getBinaryNodeChildren(node, 'x')).toHaveLength(1)
+		})
+
+		it('keeps the biz node it is given', async () => {
+			const own = { tag: 'biz', attrs: { own: 'mine' } }
+			expect(flowOf(await nodeOf(jid, sock.relayMessage(jid, listMessage, { additionalNodes: [own] })))).toEqual([
+				'mine'
+			])
+		})
+
+		it('adds nothing to a text', async () => {
+			expect(bizOf(await nodeOf(jid, sock.relayMessage(jid, { conversation: 'x' }, {})))).toEqual([])
+		})
 	})
 
 	it('sends a list as media with mediatype list and the list biz node', async () => {

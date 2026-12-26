@@ -1,9 +1,12 @@
+import { Boom } from '@hapi/boom'
 import type { AnyMessageContent } from '../Types'
 import type {
 	InteractiveCarouselCard,
 	InteractiveHeader,
 	InteractiveMessageOptions,
+	NativeFlowBottomSheet,
 	NativeFlowButton,
+	NativeFlowButtonIcon,
 	NativeFlowListSection
 } from '../Types/Interactive'
 
@@ -24,6 +27,7 @@ export type ShorthandButton = {
 		highlightLabel?: string
 		rows: Array<{ id: string; title: string; description?: string; header?: string }>
 	}>
+	icon?: NativeFlowButtonIcon
 	name?: string
 	buttonParamsJson?: string
 	params?: Record<string, unknown>
@@ -40,6 +44,18 @@ type ShorthandCard = {
 	footer?: string
 	nativeFlow?: ShorthandButton[]
 	buttons?: ShorthandButton[]
+}
+
+/** The bottom sheet in the short form, see {@link NativeFlowBottomSheet} */
+export type ShorthandSheet = {
+	/** The text on the button that opens the sheet. */
+	text: string
+	/** The title at the top of the sheet. The same as `text` when missing. */
+	title?: string
+	/** How many buttons, from the first, also stay in the message. */
+	outside?: number
+	/** The indices, from 0, of the buttons that start a new group. */
+	dividers?: number[]
 }
 
 /** Keys read by the conversion; everything else (mentions, contextInfo, viewOnce…) is kept */
@@ -60,6 +76,9 @@ const SHORTHAND_KEYS = [
 	'cards',
 	'optionText',
 	'optionTitle',
+	'sheet',
+	'repliesTitle',
+	'location',
 	'interactiveAsTemplate'
 ]
 
@@ -68,6 +87,7 @@ const isProtoButton = (button: unknown) =>
 
 export const toNativeFlowButton = (button: ShorthandButton): NativeFlowButton => {
 	const text = String(button.text ?? button.title ?? '')
+	const icon = button.icon ? { icon: String(button.icon).toLowerCase() as NativeFlowButtonIcon } : {}
 	if (button.name) {
 		return { name: button.name, buttonParamsJson: button.buttonParamsJson, params: button.params }
 	}
@@ -83,13 +103,26 @@ export const toNativeFlowButton = (button: ShorthandButton): NativeFlowButton =>
 				header: row.header
 			}))
 		}))
-		return { type: 'single_select', title: text, sections }
+		return { type: 'single_select', title: text, sections, ...icon }
 	}
 
-	if (button.copy !== undefined) return { type: 'cta_copy', text, code: String(button.copy) }
-	if (button.url !== undefined) return { type: 'cta_url', text, url: String(button.url) }
-	if (button.call !== undefined) return { type: 'cta_call', text, phoneNumber: String(button.call) }
-	return { type: 'quick_reply', text, id: String(button.id ?? text) }
+	if (button.copy !== undefined) return { type: 'cta_copy', text, code: String(button.copy), ...icon }
+	if (button.url !== undefined) return { type: 'cta_url', text, url: String(button.url), ...icon }
+	if (button.call !== undefined) return { type: 'cta_call', text, phoneNumber: String(button.call), ...icon }
+	return { type: 'quick_reply', text, id: String(button.id ?? text), ...icon }
+}
+
+const toBottomSheet = ({ text, title, ...rest }: ShorthandSheet): NativeFlowBottomSheet => {
+	const wrong = Object.keys(rest).find(key => key !== 'outside' && key !== 'dividers')
+	if (wrong) {
+		throw new Boom(`Unknown key "${wrong}" in sheet; use text, title, outside, dividers`, { statusCode: 400 })
+	}
+
+	if (!text) {
+		throw new Boom('sheet needs text, the label of the button that opens it', { statusCode: 400 })
+	}
+
+	return { buttonText: text, title: title || text, ...rest }
 }
 
 const headerOf = (source: Record<string, any>): InteractiveHeader | undefined => {
@@ -100,7 +133,7 @@ const headerOf = (source: Record<string, any>): InteractiveHeader | undefined =>
 		header.document = source.document
 		if (source.mimetype) header.mimetype = source.mimetype
 		if (source.fileName) header.fileName = source.fileName
-	}
+	} else if (source.location) header.location = source.location
 
 	if (typeof source.title === 'string') header.title = source.title
 	if (typeof source.subtitle === 'string') header.subtitle = source.subtitle
@@ -111,7 +144,8 @@ const headerOf = (source: Record<string, any>): InteractiveHeader | undefined =>
 /**
  * Turns the short interactive form used by other forks into `interactive`:
  * `{ text | caption, footer, image?, nativeFlow: [...] }`, `{ ..., buttons: [{ text, id }] }`
- * and `{ text, cards: [...] }`. Content in any other form is returned as it is.
+ * and `{ text, cards: [...] }`. `sheet: { text, title, outside, dividers }` puts the buttons in a bottom
+ * sheet. Content in any other form is returned as it is.
  */
 export const expandShorthandContent = (content: AnyMessageContent): AnyMessageContent => {
 	if (!content || typeof content !== 'object' || 'interactive' in content) return content
@@ -123,6 +157,14 @@ export const expandShorthandContent = (content: AnyMessageContent): AnyMessageCo
 			: undefined
 	const cards: ShorthandCard[] | undefined =
 		Array.isArray(source.cards) && source.cards.length ? source.cards : undefined
+	if (source.sheet && (cards || !flow?.length)) {
+		throw new Boom('sheet needs buttons, in nativeFlow or buttons', { statusCode: 400 })
+	}
+
+	if (source.sheet && source.optionText) {
+		throw new Boom('Set sheet or optionText, not both', { statusCode: 400 })
+	}
+
 	if (!flow?.length && !cards) return content
 
 	const rest: Record<string, unknown> = {}
@@ -150,7 +192,10 @@ export const expandShorthandContent = (content: AnyMessageContent): AnyMessageCo
 		const header = headerOf(source)
 		if (header) interactive.header = header
 		interactive.nativeFlow = { buttons: flow!.map(toNativeFlowButton) }
-		if (typeof source.optionText === 'string') {
+		if (source.repliesTitle !== undefined) interactive.nativeFlow.repliesTitle = source.repliesTitle
+		if (source.sheet) {
+			interactive.nativeFlow.bottomSheet = toBottomSheet(source.sheet)
+		} else if (typeof source.optionText === 'string') {
 			interactive.nativeFlow.bottomSheet = {
 				buttonText: source.optionText,
 				title: typeof source.optionTitle === 'string' ? source.optionTitle : source.optionText,

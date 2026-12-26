@@ -3,6 +3,7 @@ import { proto } from 'protococktail'
 import type { RichResponseOptions, RichResponsePart } from '../../Types'
 import { generateWAMessageContent } from '../../Utils/messages'
 import { extractIE, highlightCode } from '../../Utils/rich-response'
+import { suggestSection } from '../../Utils/rich-response-layouts'
 
 const upload = async () => {
 	throw new Error('nothing to upload')
@@ -28,6 +29,56 @@ const colours = (code: string, language: string) =>
 	])
 
 describe('richResponse', () => {
+	it('sends a card with its nested components in a row, and the fallback for other apps', async () => {
+		const { rich, unified } = await roundTrip([
+			{
+				a2ui: {
+					palette: 'blue',
+					fallbackText: 'Ada 12',
+					data: { q: [] },
+					components: [
+						{ component: 'Header', title: 'Ranking' },
+						{ component: 'Row', id: 'row', children: [{ component: 'Text', text: 'Ada' }, 'other'] },
+						{ component: 'Tabs', tabs: [{ title: 'One', child: { component: 'Text', id: 'other', text: '12' } }] }
+					]
+				}
+			}
+		])
+		expect(rich.submessages!.map(sub => sub.messageText)).toEqual(['Ada 12'])
+		const card = unified.sections[0].view_model.primitive
+		expect(card).toMatchObject({
+			__typename: 'GenAIDeclarativeUIPrimitive',
+			format: 'a2ui/1.0',
+			version: 2,
+			fallback_text: 'Ada 12',
+			is_streaming: false
+		})
+		const [create, update, model] = JSON.parse(card.ui_json)
+		expect(create.createSurface.metadata).toEqual({ extensions: { palette: 'blue' } })
+		expect(update.updateComponents.components).toEqual([
+			{ id: 'root', component: 'Column', children: ['c0', 'row', 'c2'] },
+			{ id: 'c0', component: 'Header', title: 'Ranking' },
+			{ id: 'row', component: 'Row', children: ['c1', 'other'] },
+			{ id: 'c1', component: 'Text', text: 'Ada' },
+			{ id: 'c2', component: 'Tabs', tabs: [{ title: 'One', child: 'other' }] },
+			{ id: 'other', component: 'Text', text: '12' }
+		])
+		expect(model.updateDataModel).toEqual({ surfaceId: 'card', path: '/', value: { q: [] } })
+	})
+
+	it('rejects a card without fallback, components or with the same id twice', async () => {
+		const text = { component: 'Text', id: 'a', text: 'x' }
+		await expect(roundTrip([{ a2ui: { components: [text], fallbackText: '' } }])).rejects.toThrow('fallbackText')
+		await expect(roundTrip([{ a2ui: { components: [], fallbackText: 'x' } }])).rejects.toThrow('at least one')
+		await expect(roundTrip([{ a2ui: { components: [text, text], fallbackText: 'x' } }])).rejects.toThrow('duplicate')
+	})
+
+	it('takes a section made by a helper', async () => {
+		const { rich, unified } = await roundTrip([{ text: 'hi' }, { section: suggestSection('Menu') }])
+		expect(rich.submessages).toHaveLength(1)
+		expect(unified.sections[1].view_model.primitive.prompt_text).toBe('Menu')
+	})
+
 	it('carries text, code and a table through encoding, in both forms', async () => {
 		const { rich, unified } = await roundTrip([
 			{ text: '*ciao* è' },

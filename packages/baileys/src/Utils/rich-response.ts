@@ -10,6 +10,7 @@ import type {
 	RichResponseOptions,
 	RichResponsePart
 } from '../Types/RichResponse'
+import { a2uiSection } from './rich-response-layouts'
 
 const { AIRichResponseCodeHighlightType: Highlight } = proto.AIRichResponseCodeMetadata
 const { AIRichResponseImageAlignment: Alignment } = proto.AIRichResponseInlineImageMetadata
@@ -366,6 +367,13 @@ const buildPart = (
 		return { submessage: submessageOnly, section: undefined }
 	}
 
+	if ('a2ui' in part) {
+		return {
+			submessage: { messageType: type.AI_RICH_RESPONSE_TEXT, messageText: part.a2ui.fallbackText },
+			section: a2uiSection(part.a2ui)
+		}
+	}
+
 	const sectionOnly = (part as { section?: object; text?: string }).section
 	if (sectionOnly && !(part as { text?: string }).text) {
 		return { submessage: undefined, section: sectionOnly }
@@ -602,13 +610,29 @@ const buildPart = (
 	throw new Boom('richResponse: every part needs exactly one recognized kind', { statusCode: 400 })
 }
 
-const PART_KEYS = ['text', 'code', 'table', 'imageUrl', 'gridImage', 'dynamic', 'map', 'latex', 'contentItems'] as const
+const PART_KEYS = [
+	'text',
+	'code',
+	'table',
+	'imageUrl',
+	'gridImage',
+	'dynamic',
+	'map',
+	'latex',
+	'contentItems',
+	'a2ui',
+	'section'
+] as const
 
 const validatePart = (part: RichResponsePart) => {
-	const found = PART_KEYS.filter(key => typeof part === 'object' && part !== null && key in part)
+	// the builder keeps an empty text next to a ready section
+	const isSection = typeof part === 'object' && part !== null && 'section' in part && !(part as { text?: string }).text
+	const found = isSection
+		? ['section']
+		: PART_KEYS.filter(key => typeof part === 'object' && part !== null && key in part)
 	if (found.length !== 1) {
 		throw new Boom(
-			'richResponse: every part needs exactly one of text, code, table, imageUrl, gridImage, dynamic, map, latex or contentItems',
+			'richResponse: every part needs exactly one of text, code, table, imageUrl, gridImage, dynamic, map, latex, contentItems, a2ui or section',
 			{ statusCode: 400 }
 		)
 	}

@@ -430,7 +430,8 @@ export const isKnownGroupStatusId = (owner: object, groupJid: string, id: string
 export const makeMessagesSocket = (
 	config: SocketConfig,
 	pendingMessageAcks = new Map<string, PendingNewsletterAck>(),
-	newsletterServerIds?: LRUCache<string, string>
+	newsletterServerIds?: LRUCache<string, string>,
+	sentMessageRecipients?: LRUCache<string, Set<string>>
 ) => {
 	const {
 		logger,
@@ -443,6 +444,8 @@ export const makeMessagesSocket = (
 		recentMessageCache,
 		maxMsgRetryCount
 	} = config
+	/** the last recipients of each chat, so messages to the same people share one set */
+	const lastRecipients = new LRUCache<string, Set<string>>({ max: 256 })
 	const sock = makeNewsletterSocket(config)
 	const {
 		ev,
@@ -1959,6 +1962,14 @@ export const makeMessagesSocket = (
 
 		const extraAttrs: BinaryNodeAttributes = {}
 		let senderKeyMemoryUpdate: { [jid: string]: boolean } | undefined
+		let recipientUsersForRetry: Set<string> | undefined
+		const addRetryRecipient = (recipientJid: string | undefined | null) => {
+			if (!recipientJid) return
+			const normalized = jidNormalizedUser(recipientJid)
+			if (!normalized) return
+			recipientUsersForRetry ??= new Set()
+			recipientUsersForRetry.add(normalized)
+		}
 
 		// a retry is encrypted once, in the retry block below (WAWebSendMsgCreateDeviceStanza builds one <enc>);
 		// adding the requester to the fan-out too encrypts it twice and the server rejects the stanza with 479
@@ -2262,6 +2273,23 @@ export const makeMessagesSocket = (
 						throw new Boom('no receivers given for a group direct send', { statusCode: 400 })
 					}
 
+					recipientUsersForRetry = new Set()
+					for (const receiver of recipients) addRetryRecipient(receiver)
+					for (const p of groupParticipants) {
+						if (
+							recipients.some(
+								r =>
+									areJidsSameUser(r, p.id) ||
+									(!!p.lid && areJidsSameUser(r, p.lid)) ||
+									(!!p.phoneNumber && areJidsSameUser(r, p.phoneNumber))
+							)
+						) {
+							addRetryRecipient(p.id)
+							addRetryRecipient(p.lid)
+							addRetryRecipient(p.phoneNumber)
+						}
+					}
+
 					const groupDevices = await getUSyncDevices([...recipients, meForGroup], !!useUserDevicesCache, false)
 					const { user: mePnUser } = jidDecode(meId)!
 					const meLidUser = meLid ? jidDecode(meLid)!.user : undefined
@@ -2355,6 +2383,9 @@ export const makeMessagesSocket = (
 						})
 					)
 					const targetUsers = [...new Set([...resolvedTargets, meForStatus])]
+					recipientUsersForRetry = new Set()
+					for (const target of rawTargets) addRetryRecipient(target)
+					for (const target of targetUsers) addRetryRecipient(target)
 					const statusDevices = await getUSyncDevices(targetUsers, !!useUserDevicesCache, false)
 					const meRecipients: string[] = []
 					const otherRecipients: string[] = []
@@ -2422,6 +2453,17 @@ export const makeMessagesSocket = (
 						participantsList.push(...new Set(resolvedAudience))
 					}
 
+					if (isGroup || isStatus) {
+						// who gets the message, in every address we know, so only they can ask for it again
+						recipientUsersForRetry = new Set()
+						for (const target of [...participantsList, ...(statusJidList || [])]) addRetryRecipient(target)
+						for (const p of groupData?.participants || []) {
+							addRetryRecipient(p.id)
+							addRetryRecipient(p.lid)
+							addRetryRecipient(p.phoneNumber)
+						}
+					}
+
 					const additionalDevices = await getUSyncDevices(participantsList, !!useUserDevicesCache, false)
 					// Cached device lists can include this socket even when a fresh lookup excludes it.
 					const senderDevice = jidDecode(meId)!.device ?? 0
@@ -2432,6 +2474,7 @@ export const makeMessagesSocket = (
 							((device.device ?? 0) !== senderDevice || !isOwnDevice(device.jid))
 						) {
 							devices.push(device)
+							if (recipientUsersForRetry) addRetryRecipient(device.jid)
 						}
 					}
 
@@ -3021,12 +3064,22 @@ export const makeMessagesSocket = (
 				messageRetryManager.addRecentMessage(destinationJid, msgId, message, { groupStatus: isGroupStatusSend })
 			}
 
+			if (sentMessageRecipients && !participant && recipientUsersForRetry) {
+				const users = recipientUsersForRetry
+				const last = lastRecipients.get(destinationJid)
+				const isSame = last?.size === users.size && [...users].every(user => last.has(user))
+				const shared = isSame ? last : users
+				lastRecipients.set(destinationJid, shared)
+				sentMessageRecipients.set(`${destinationJid}\u0000${msgId}`, shared)
+			}
+
 			if (revokedKey?.id) {
 				// WhatsApp Web drops the secret of a message it revokes. Done only after the send,
 				// so a revoke that fails to go out leaves the message usable
 				void messageSecretStore.forget([{ ...revokedKey, remoteJid: destinationJid }])
 				// a retry receipt for the revoked message must not resend its content
 				messageRetryManager?.deleteRecentMessage(destinationJid, revokedKey.id)
+				sentMessageRecipients?.delete(`${destinationJid}\u0000${revokedKey.id}`)
 			}
 		})()
 
@@ -3124,11 +3177,20 @@ export const makeMessagesSocket = (
 		return waitForTurn(jidNormalizedUser(jid)).then(relay)
 	}
 
+	/** Phones show buttons and lists only with their `<biz>` node, so it is added unless the caller gives one */
+	const withBizNode = (message: proto.IMessage, options: MessageRelayOptions): MessageRelayOptions => {
+		const bizNode = options.additionalNodes?.some(({ tag }) => tag === 'biz')
+			? undefined
+			: getBizNodeForMessage(message)
+		return bizNode ? { ...options, additionalNodes: [...(options.additionalNodes ?? []), bizNode] } : options
+	}
+
 	const relayMessage = (
 		jid: string,
 		message: proto.IMessage,
-		{ hidetag, ghost, ...options }: MessageRelayOptions
+		{ hidetag, ghost, ...relayOptions }: MessageRelayOptions
 	): Promise<string> => {
+		const options = withBizNode(message, relayOptions)
 		if (ghost !== undefined || (hidetag && isJidGroup(jid))) {
 			// resolved before the group queue: an extra tick there would reorder the sends that wait for each other
 			return Promise.all([

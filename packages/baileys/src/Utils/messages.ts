@@ -725,7 +725,7 @@ export const generateWAMessageContent = async (
 	let m: WAMessageContent = {}
 	message = expandShorthandContent(message)
 	const prepareInteractiveMedia: InteractiveMediaPreparer = media => prepareWAMessageMedia(media, options)
-	// a raw buttonsMessage is dropped by WA Web and not rendered by the phone apps, only its copy button form is
+	// a raw buttonsMessage is dropped by WA Web and phones show few of its forms; interactive builds the one with a list
 	if ((message as { buttonsMessage?: unknown }).buttonsMessage) {
 		throw new Boom('buttonsMessage is no longer sent; use replyButtons or interactive (native flow) instead', {
 			statusCode: 400

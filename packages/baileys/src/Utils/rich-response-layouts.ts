@@ -1,6 +1,7 @@
+import { Boom } from '@hapi/boom'
 import { randomUUID } from 'crypto'
 import type { proto } from 'protococktail'
-import type { RichImageUrl } from '../Types/RichResponse'
+import type { A2uiCard, A2uiComponent, RichImageUrl } from '../Types/RichResponse'
 
 /** Layout supportati per il wrapper unified view_model */
 export const RichLayout = {
@@ -214,7 +215,10 @@ export const fileLinkSection = (
 	})
 }
 
-/** HTML / mini-app (rendering client-dipendente) */
+/**
+ * HTML / mini-app. WhatsApp lo disegna solo negli account a cui Meta lo ha acceso, gli altri vedono un avviso:
+ * per mostrare una pagina a tutti si manda un documento con mimetype `text/html`.
+ */
 export const htmlSection = (
 	html: string,
 	opts: { trustedSources?: string[]; height?: number; typename?: string } = {}
@@ -230,11 +234,11 @@ export const htmlSection = (
 	return richSingleLayout({
 		payload,
 		trusted_sources: (opts.trustedSources ?? []).map(String),
-		__typename: opts.typename ?? 'GenAIaeacdsnwHtmlPrimitive'
+		__typename: opts.typename ?? 'FOAHtmlPrimitiveDemoDONOTUSE'
 	})
 }
 
-/** Widget Bloks / A2UI */
+/** Widget Bloks */
 export const bloksSection = (
 	type: string,
 	data: string | object,
@@ -252,6 +256,110 @@ export const bloksSection = (
 		initial_response: String(opts.initialResponse ?? ''),
 		versioning_id: String(opts.versioningId ?? ''),
 		__typename: 'FOABloksPrimitive'
+	})
+}
+
+const A2UI_CATALOG = 'https://meta.ai/a2ui/catalogs/meta_ai/v5/catalog.json'
+const A2UI_VERSION = '1.0'
+const A2UI_ROOT = 'root'
+
+const isA2uiComponent = (value: unknown): value is A2uiComponent =>
+	typeof value === 'object' && value !== null && typeof (value as A2uiComponent).component === 'string'
+
+/** Mette in fila i componenti annidati: nel formato di WhatsApp un componente indica gli altri per id */
+const flattenA2ui = (components: A2uiComponent[]) => {
+	const flat: A2uiComponent[] = []
+	const ids = new Set([A2UI_ROOT])
+	const collect = (value: unknown): void => {
+		if (Array.isArray(value)) {
+			value.forEach(collect)
+		} else if (typeof value === 'object' && value !== null) {
+			const { id } = value as A2uiComponent
+			if (isA2uiComponent(value) && id !== undefined) {
+				if (ids.has(id)) {
+					throw new Boom(`a2ui: duplicate component id "${id}"`, { statusCode: 400 })
+				}
+
+				ids.add(id)
+			}
+
+			Object.values(value).forEach(collect)
+		}
+	}
+
+	collect(components)
+
+	let next = 0
+	const freeId = () => {
+		while (ids.has(`c${next}`)) {
+			next++
+		}
+
+		return `c${next++}`
+	}
+
+	const add = (component: A2uiComponent): string => {
+		const id = component.id ?? freeId()
+		const entry: A2uiComponent = { ...component, id }
+		flat.push(entry)
+		for (const [key, value] of Object.entries(component)) {
+			if (isA2uiComponent(value)) {
+				entry[key] = add(value)
+			} else if (Array.isArray(value)) {
+				entry[key] = value.map(item =>
+					isA2uiComponent(item) ? add(item) : isA2uiComponent(item?.child) ? { ...item, child: add(item.child) } : item
+				)
+			}
+		}
+
+		return id
+	}
+
+	const children = components.map(component => {
+		if (!isA2uiComponent(component)) {
+			throw new Boom('a2ui: every component needs its kind in "component"', { statusCode: 400 })
+		}
+
+		return add(component)
+	})
+	return [{ id: A2UI_ROOT, component: 'Column', children }, ...flat]
+}
+
+/**
+ * Scheda nativa `a2ui/1.0`. Se compare lo decide Meta per ogni account, e un nome di campo sbagliato
+ * fa scartare tutta la scheda.
+ */
+export const a2uiSection = ({ components, fallbackText, palette, data }: A2uiCard): object => {
+	if (!components?.length) {
+		throw new Boom('a2ui needs at least one component', { statusCode: 400 })
+	}
+
+	if (!fallbackText) {
+		throw new Boom('a2ui needs a fallbackText for the apps that do not draw the card', { statusCode: 400 })
+	}
+
+	const surfaceId = 'card'
+	const version = A2UI_VERSION
+	const messages = [
+		{
+			version,
+			createSurface: {
+				surfaceId,
+				catalogId: A2UI_CATALOG,
+				...(palette ? { metadata: { extensions: { palette } } } : {})
+			}
+		},
+		{ version, updateComponents: { surfaceId, components: flattenA2ui(components) } },
+		...(data ? [{ version, updateDataModel: { surfaceId, path: '/', value: data } }] : [])
+	]
+	return richSingleLayout({
+		format: `a2ui/${A2UI_VERSION}`,
+		version: 2,
+		uuid: randomUUID(),
+		ui_json: JSON.stringify(messages),
+		fallback_text: fallbackText,
+		is_streaming: false,
+		__typename: 'GenAIDeclarativeUIPrimitive'
 	})
 }
 

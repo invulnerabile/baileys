@@ -49,7 +49,7 @@ const deviceOf = (participant: GroupParticipant) => participant.id.replace('@', 
 /** my other device always gets the key, so my phone shows the message */
 const MY_PHONE = '100000000002:2@lid'
 
-async function ghostFixture(rows = new Map<string, unknown>()) {
+async function ghostFixture(rows = new Map<string, unknown>(), { keepsMembers = true } = {}) {
 	const auth: AuthenticationState = {
 		creds: { ...initAuthCreds(), me: ME },
 		keys: {
@@ -86,12 +86,8 @@ async function ghostFixture(rows = new Map<string, unknown>()) {
 		auth,
 		logger: P({ level: 'silent' }),
 		userDevicesCache: cache,
-		cachedGroupMetadata: async () => ({
-			id: GROUP,
-			subject: 'Authored',
-			owner: undefined,
-			participants: PARTICIPANTS
-		}),
+		cachedGroupMetadata: async () =>
+			keepsMembers ? { id: GROUP, subject: 'Authored', owner: undefined, participants: PARTICIPANTS } : undefined,
 		makeSignalRepository: (state, logger, lookup) => {
 			const repo = makeLibSignalRepository(state, logger, lookup)
 			const realDelete = repo.deleteSenderKey!
@@ -180,12 +176,42 @@ async function ghostFixture(rows = new Map<string, unknown>()) {
 		}
 	}
 
+	/** asks for a message again as `participant`, and returns what goes out for it */
+	const retryFrom = async (id: string, participant: string, receiptId: string) => {
+		const before = (await sentNodes()).length
+		sock.ws.emit('CB:receipt', {
+			tag: 'receipt',
+			attrs: { id, from: GROUP, participant, type: 'retry', t: String(Math.floor(Date.now() / 1000)) },
+			content: [{ tag: 'retry', attrs: { count: '1', id: receiptId } }]
+		})
+		for (let i = 0; i < 50; i++) {
+			const after = (await sentNodes()).slice(before)
+			if (after.some(node => node.tag === 'ack' && node.attrs.id === id)) break
+			await new Promise(resolve => setTimeout(resolve, 10))
+		}
+
+		await new Promise(resolve => setTimeout(resolve, 50))
+		return (await sentNodes()).slice(before).filter(node => node.tag === 'message' && node.attrs.id === id)
+	}
+
 	const end = async () => {
 		sock.messageRetryManager?.clear()
 		await sock.end(new Error('authored ghost test complete'))
 	}
 
-	return { rows, sock, cache, deleteSenderKey, stanzaOf, keyedDevices, groupEnc, sentNodes, answerServer, end }
+	return {
+		rows,
+		sock,
+		cache,
+		deleteSenderKey,
+		stanzaOf,
+		keyedDevices,
+		groupEnc,
+		sentNodes,
+		answerServer,
+		retryFrom,
+		end
+	}
 }
 
 describe('ghost messages', () => {
@@ -393,7 +419,7 @@ describe('ghost messages', () => {
 	})
 
 	it('answers a retry receipt only from a reader, and only to that device', async () => {
-		const { sock, sentNodes, answerServer, end } = await ghostFixture()
+		const { sock, answerServer, retryFrom, end } = await ghostFixture()
 		try {
 			const sent = await sock.sendMessage(
 				GROUP,
@@ -402,32 +428,32 @@ describe('ghost messages', () => {
 			)
 			const id = sent!.key.id!
 			const stop = answerServer()
-			const retryFrom = async (participant: string, receiptId: string) => {
-				const before = (await sentNodes()).length
-				sock.ws.emit('CB:receipt', {
-					tag: 'receipt',
-					attrs: { id, from: GROUP, participant, type: 'retry', t: String(Math.floor(Date.now() / 1000)) },
-					content: [{ tag: 'retry', attrs: { count: '1', id: receiptId } }]
-				})
-				for (let i = 0; i < 50; i++) {
-					const after = (await sentNodes()).slice(before)
-					if (after.some(node => node.tag === 'ack' && node.attrs.id === id)) break
-					await new Promise(resolve => setTimeout(resolve, 10))
-				}
-
-				await new Promise(resolve => setTimeout(resolve, 50))
-				return (await sentNodes()).slice(before).filter(node => node.tag === 'message' && node.attrs.id === id)
-			}
-
 			try {
-				expect(await retryFrom(deviceOf(CAROL), 'r1')).toHaveLength(0)
-				const served = await retryFrom(deviceOf(ALICE), 'r2')
+				expect(await retryFrom(id, deviceOf(CAROL), 'r1')).toHaveLength(0)
+				const served = await retryFrom(id, deviceOf(ALICE), 'r2')
 				expect(served).toHaveLength(1)
 				expect(served[0]!.attrs).toMatchObject({ to: GROUP, participant: deviceOf(ALICE) })
 			} finally {
 				stop()
 			}
 		} finally {
+			await end()
+		}
+	})
+
+	it('answers retries from the first and the revealed readers even when the server gives no member list', async () => {
+		const { sock, answerServer, retryFrom, end } = await ghostFixture(new Map(), { keepsMembers: false })
+		const stop = answerServer()
+		try {
+			const sent = await sock.sendMessage(GROUP, { text: 'surprise' }, { ghostJids: ['200000000002@lid'] })
+			const id = sent!.key.id!
+			await sock.revealGhostMessage(GROUP, id, ['300000000003@lid'])
+			stop()
+			expect(await retryFrom(id, deviceOf(ALICE), 'r1')).toHaveLength(1)
+			expect(await retryFrom(id, deviceOf(BOB), 'r2')).toHaveLength(1)
+			expect(await retryFrom(id, deviceOf(CAROL), 'r3')).toHaveLength(0)
+		} finally {
+			stop()
 			await end()
 		}
 	})

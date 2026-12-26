@@ -1,6 +1,6 @@
 # @invulnerabile/baileys
 
-[![release](https://img.shields.io/github/v/release/invulnerabile/baileys?color=b81414&labelColor=1c1c1c)](https://github.com/invulnerabile/baileys/releases)
+[![version](https://img.shields.io/github/package-json/v/invulnerabile/baileys?filename=packages%2Fbaileys%2Fpackage.json&label=version&color=b81414&labelColor=1c1c1c)](https://github.com/invulnerabile/baileys/releases)
 [![node](https://img.shields.io/badge/node-%E2%89%A5%2020-b81414?labelColor=1c1c1c)](https://nodejs.org)
 [![license](https://img.shields.io/badge/license-Apache--2.0-b81414?labelColor=1c1c1c)](#license)
 
@@ -8,7 +8,7 @@
 
 A TypeScript library for WhatsApp Web: it links to an account as a device, like WhatsApp Web does, and talks to WhatsApp over a WebSocket. There is no browser involved.
 
-It is a fork of [WhiskeySockets/Baileys](https://github.com/WhiskeySockets/Baileys), based on version 7.3.0. Everything in Baileys 7.3.0 is here, plus:
+It is based on [`@whiskeysockets/baileys`](https://github.com/WhiskeySockets/Baileys) 7.2.2, and adds:
 
 | Added here                                | In one line                                                         |
 | ----------------------------------------- | ------------------------------------------------------------------- |
@@ -42,22 +42,22 @@ It is a fork of [WhiskeySockets/Baileys](https://github.com/WhiskeySockets/Baile
 
 **More:** [Calls](#calls) · [Status](#status) · [Channels](#channels) · [Communities](#communities) · [Chats, profile, privacy](#chats-profile-and-privacy) · [Business](#business)
 
-**Reference:** [Events](#events) · [Configuration](#configuration) · [Performance](#performance) · [Raw protocol](#raw-protocol) · [Troubleshooting](#troubleshooting) · [Moving from another Baileys](#moving-from-another-baileys) · [A real bot: Solace](#a-real-bot-solace)
+**Reference:** [Events](#events) · [Configuration](#configuration) · [Performance](#performance) · [Raw protocol](#raw-protocol) · [Troubleshooting](#troubleshooting) · [Moving from another Baileys](#moving-from-another-baileys)
 
 ## Install
 
 The library is on [GitHub Releases](https://github.com/invulnerabile/baileys/releases), not on npm. Install it from the link:
 
 ```bash
-npm install --allow-remote=root https://github.com/invulnerabile/baileys/releases/download/1.0.1/invulnerabile-baileys-1.0.1.tgz
+npm install --allow-remote=root https://github.com/invulnerabile/baileys/releases/download/1.0.2/invulnerabile-baileys-1.0.2.tgz
 ```
 
 npm 12 refuses packages from a link without `--allow-remote=root`. To avoid typing it at every install, put `allow-remote=root` in the `.npmrc` file of your project.
 
-Or download `invulnerabile-baileys-1.0.1.tgz` from the release and install the file:
+Or download `invulnerabile-baileys-1.0.2.tgz` from the release and install the file:
 
 ```bash
-npm install ./invulnerabile-baileys-1.0.1.tgz
+npm install ./invulnerabile-baileys-1.0.2.tgz
 ```
 
 The "Source code" archives of a release aren't compiled, so they can't be installed this way.
@@ -70,7 +70,7 @@ You need:
 If your code imports `baileys` or `@whiskeysockets/baileys` and you don't want to change it, install this package under that name:
 
 ```bash
-npm install --allow-remote=root baileys@https://github.com/invulnerabile/baileys/releases/download/1.0.1/invulnerabile-baileys-1.0.1.tgz
+npm install --allow-remote=root baileys@https://github.com/invulnerabile/baileys/releases/download/1.0.2/invulnerabile-baileys-1.0.2.tgz
 ```
 
 The [calls](#calls) module imports the library by its real name, so install it as `@invulnerabile/baileys` if you use calls.
@@ -558,8 +558,8 @@ await sock.sendMessage(jid, {
   text: "Have a look",
   contextInfo: {
     externalAdReply: {
-      title: "Solace",
-      body: "A WhatsApp bot",
+      title: "My bot",
+      body: "Written with Baileys",
       thumbnailUrl: "https://example.com/cover.jpg",
       sourceUrl: "https://example.com",
       mediaType: 1,
@@ -1019,19 +1019,22 @@ await sock.sendMessage(jid, {
 });
 ```
 
-| Type            | Fields                | What it does                                         |
-| --------------- | --------------------- | ---------------------------------------------------- |
-| `quick_reply`   | `id`, `text`          | Sends you the `id`                                   |
-| `cta_url`       | `text`, `url`         | Opens a link                                         |
-| `cta_call`      | `text`, `phoneNumber` | Calls a number                                       |
-| `cta_copy`      | `text`, `code`        | Copies a text                                        |
-| `single_select` | `title`, `sections`   | Opens a list. Hidden on iPhone: use [`list`](#lists) |
-| any other       | `name`, `params`      | A WhatsApp flow you know the name of                 |
+| Type            | Fields                | What it does                                                     |
+| --------------- | --------------------- | ---------------------------------------------------------------- |
+| `quick_reply`   | `id`, `text`          | Sends you the `id`                                               |
+| `cta_url`       | `text`, `url`         | Opens a link                                                     |
+| `cta_call`      | `text`, `phoneNumber` | Calls a number                                                   |
+| `cta_copy`      | `text`, `code`        | Copies a text                                                    |
+| `single_select` | `title`, `sections`   | Opens a list ([which mixes work](#a-list-in-a-button))           |
+| `send_location` | `text`                | Asks for a location. [Send it alone](#buttons-that-travel-alone) |
+| `flow`          | `text`, `flowId`      | Opens [a form](#a-form-whatsapp-flow)                            |
+| any other       | `name`, `params`      | A WhatsApp flow you know the name of                             |
 
 The header can have a `title`, or an `image`, `video` or `document`. WhatsApp doesn't document these messages, and each app has its own rules:
 
-- **iPhone shows at most 20 buttons.** With 21 the whole message disappears.
-- **iPhone never shows a message that contains `single_select`.**
+- **iPhone shows at most 20 buttons.** With 21 the whole message disappears, so the library refuses it.
+- **Mistakes are errors.** An unknown key, or a button or a row without its text or ID, is refused before anything is sent.
+- **iPhone shows a `single_select` only in [some mixes](#a-list-in-a-button).**
 - **WhatsApp Web wants one kind of button:** up to 10 quick replies, or up to 3 of the others. Phones accept a mix.
 - **Always try on a real iPhone and a real Android phone.** A message can be sent without errors and still not be drawn.
 
@@ -1051,7 +1054,27 @@ await sock.sendMessage(jid, {
 });
 ```
 
-It also accepts `nativeFlow: [...]` in place of `buttons`, `cards: [...]` for a carousel, an `image` or `video` with a `caption`, and `optionText` with `optionTitle` for a bottom sheet. In TypeScript, use `interactive`: the short form isn't in the types.
+It also accepts `nativeFlow: [...]` in place of `buttons`, `cards: [...]` for a carousel, an `image` or `video` with a `caption`, and `sheet` for a [bottom sheet](#bottom-sheet). With `sections`, a button opens [a list](#a-list-in-a-button):
+
+```js
+await sock.sendMessage(jid, {
+  image: { url: "./menu.jpg" },
+  caption: "What do you need?",
+  sheet: {
+    text: "Open the menu",
+    title: "Commands",
+    outside: 1,
+    dividers: [2],
+  },
+  nativeFlow: [
+    { text: "Info", sections: [{ rows: [{ id: ".ping", title: "Ping" }] }] },
+    { text: "Admin", sections: [{ rows: [{ id: ".kick", title: "Kick" }] }] },
+    { text: "Owner", sections: [{ rows: [{ id: ".join", title: "Join" }] }] },
+  ],
+});
+```
+
+In TypeScript, use `interactive`: the short form isn't in the types.
 
 ### Bottom sheet
 
@@ -1081,7 +1104,77 @@ await sock.sendMessage(jid, {
 });
 ```
 
-`dividers` splits the sheet into groups. The limit of 20 buttons on iPhone applies here too.
+| Option       | What it does                                                                                       |
+| ------------ | -------------------------------------------------------------------------------------------------- |
+| `buttonText` | The button that opens the sheet                                                                    |
+| `title`      | The title at the top of the sheet                                                                  |
+| `outside`    | How many buttons, from the first, also stay in the message. The sheet needs 2 more. 0 when missing |
+| `dividers`   | The indices, from 0, of the buttons that start a new group                                         |
+
+`outside` was read in the code of WhatsApp for Android. iPhone reads the same limit, but how it draws it isn't verified.
+
+### A list in a button
+
+A `single_select` button opens a list. A message with only lists shows on iPhone and Android, in a bottom sheet too:
+
+```ts
+await sock.sendMessage(jid, {
+  interactive: {
+    body: "What do you need?",
+    nativeFlow: {
+      bottomSheet: { buttonText: "Open the menu", title: "Lists" },
+      buttons: [
+        {
+          type: "single_select",
+          title: "Colors",
+          sections: [{ title: "Warm", rows: [{ id: "red", title: "Red" }] }],
+        },
+        {
+          type: "single_select",
+          title: "Sizes",
+          sections: [{ title: "Small", rows: [{ id: "s", title: "S" }] }],
+        },
+      ],
+    },
+  },
+});
+```
+
+| Buttons                                                   | iPhone | Android |
+| --------------------------------------------------------- | ------ | ------- |
+| Only lists, with or without `bottomSheet`                 | Shown  | Shown   |
+| One `quick_reply` and one list, no `bottomSheet` or media | Shown  | Shown   |
+
+In any other mix with quick replies, the replies become the rows of one more list, so iPhone shows the message. The answer carries the same ID. Set `repliesTitle` in `nativeFlow` to name that list: without it, it is the text of the reply, or `Menu` when there are more.
+
+A list next to a link, copy or call button is refused with an error, because iPhone hides the message. Send two messages. Don't add `viewOnce`: Android then hides the list. WhatsApp Web doesn't show these lists; [`list`](#lists) shows everywhere.
+
+### A form (WhatsApp Flow)
+
+A `flow` button opens a WhatsApp Flow. It goes out as `galaxy_message`, with the parameters both phones read:
+
+```ts
+const button = {
+  type: "flow",
+  text: "Book a table",
+  flowId: "1234567890",
+  screen: "START",
+  data: { name: "Ada" },
+  icon: "document",
+};
+```
+
+The Flow must exist in Meta's WhatsApp Manager and belong to the business that sends the message. From a normal account the button shows, but WhatsApp doesn't open the form.
+
+### Buttons that travel alone
+
+Phones refuse some buttons next to others: `send_location`, `address_message`, `call_permission_request`, `request_contact_info`, `catalog_message`, `cta_catalog` and `mpm`. With one of them in a mix, iPhone hides the whole message. Send it as the only button; the library gives the message the name WhatsApp wants, and logs a warning for a mix. `send_location` was tried on a phone, the others come from reading the apps.
+
+`cta_reminder` doesn't work: iPhone never shows it, and Android takes its text from payment reminders only. For a reminder send an [event](#polls-and-events) with `reminderOffsetSec`.
+
+### Icons
+
+`quick_reply`, `cta_url`, `cta_call`, `cta_copy`, `single_select` and `flow` take an `icon`: `default`, `document`, `promotion` or `review`. There are no others. Android reads it on all of them; iPhone only on `flow`, and gives the rest the icon of their type. Add an emoji to the text if you want something every phone shows.
 
 ### Offer card
 
@@ -1103,7 +1196,7 @@ await sock.sendMessage(jid, {
 
 ## Lists
 
-`list` is the menu that also works on iPhone:
+`list` is one menu with sections. It shows on phones and on WhatsApp Web:
 
 ```ts
 await sock.sendMessage(jid, {
@@ -1228,7 +1321,7 @@ await sock.sendMessage(jid, {
 });
 ```
 
-These are the messages other forks call _AI rich_ or _AIRich_. Other parts: `gridImage`, `dynamic` (GIF), `map`, `latex`, `contentItems`. To build the message in steps, or change a part later, use the builder:
+These are the messages other forks call _AI rich_ or _AIRich_. Other parts: `gridImage`, `dynamic` (GIF), `map`, `latex`, `contentItems`, `a2ui`, and `section` for the output of the helpers (`suggestSection`, `fileSection`, `taskSection`...). To build the message in steps, or change a part later, use the builder:
 
 ```ts
 import { RichResponseBuilder } from "@invulnerabile/baileys";
@@ -1248,6 +1341,47 @@ if (first) {
 ```
 
 It goes out as a forwarded AI message, the only form normal accounts can send. Which apps draw it, and which parts, is up to WhatsApp: test it on the phones you care about. Don't use it to make people believe that Meta AI wrote something.
+
+### Cards
+
+`a2ui` adds a native card: charts, tables, quizzes, timelines, checklists. Components can be written one inside the other:
+
+```ts
+await sock.sendMessage(jid, {
+  richResponse: {
+    parts: [
+      {
+        a2ui: {
+          fallbackText: "Ada 12, Bob 9",
+          palette: "blue",
+          components: [
+            { component: "Header", title: "Ranking", subtitle: "This week" },
+            {
+              component: "Section",
+              title: "Details",
+              children: [{ component: "Text", text: "Updated today" }],
+            },
+          ],
+        },
+      },
+    ],
+  },
+});
+```
+
+A card with `Header`, `Section` and `Text` was seen on an iPhone. The other components come from reading the apps, so try them first. Meta can turn cards off for an account; `fallbackText` is for those. One wrong field makes the app drop the whole card.
+
+### HTML
+
+`{ section: htmlSection("<b>Hi</b>") }` puts a page in the message, but WhatsApp draws it only for accounts Meta enabled: on a normal iPhone it doesn't show. To show a page to everyone, send it as a file: it opens inside WhatsApp with a tap.
+
+```ts
+await sock.sendMessage(jid, {
+  document: Buffer.from("<h1>Hi</h1>"),
+  mimetype: "text/html",
+  fileName: "page.html",
+});
+```
 
 ## Payments and other raw types
 
@@ -1357,7 +1491,7 @@ await sock.relayMessage(
 
 ## Calls
 
-Calls are included, under `/voip`. The module is [baileys-voip](https://github.com/WhiskeySockets/Baileys/tree/master/packages/voip) 0.1.3 with two helpers added: `callsOf()` and `createPhotoResource()`. You need FFmpeg installed, with libx264 for video.
+Calls are included, under `/voip`. The module is [baileys-voip](https://github.com/WhiskeySockets/Baileys/tree/master/packages/voip) 0.1.3 with some fixes to group calls and two more helpers: `callsOf()` and `createPhotoResource()`. You need FFmpeg installed, with libx264 for video.
 
 Call someone and play a file:
 
@@ -1678,24 +1812,18 @@ When there is no method for something, you can work one level lower.
 `relayMessage()` sends a message you built as protobuf. It accepts `hidetag` and `ghost` too:
 
 ```ts
-import {
-  generateWAMessageFromContent,
-  getBizNodeForMessage,
-  proto,
-} from "@invulnerabile/baileys";
+import { generateWAMessageFromContent, proto } from "@invulnerabile/baileys";
 
 const built = generateWAMessageFromContent(
   jid,
   proto.Message.fromObject({ extendedTextMessage: { text: "Built by hand" } }),
   { userJid: sock.user!.id },
 );
-const biz = getBizNodeForMessage(built.message); // needed by buttons and lists, undefined for the rest
 
-await sock.relayMessage(jid, built.message!, {
-  messageId: built.key.id!,
-  additionalNodes: biz ? [biz] : undefined,
-});
+await sock.relayMessage(jid, built.message!, { messageId: built.key.id! });
 ```
+
+Buttons and lists need a `biz` node next to them: `relayMessage()` adds it when `additionalNodes` has none.
 
 `sock.query()` sends a stanza and waits for the answer, `sock.sendNode()` doesn't wait, and `sock.ws` emits what arrives:
 
@@ -1736,26 +1864,6 @@ Methods throw `Boom` errors: the code is in `error.output.statusCode`, the detai
 
 The [Baileys documentation](https://baileys.wiki) applies to everything that isn't marked as added in this fork.
 
-## A real bot: Solace
-
-[Solace](https://github.com/invulnerabile/solace) is a WhatsApp bot built on this library, with commands as plugins that reload while it runs. Its code shows these features at work:
-
-| Feature                                                   | In Solace                                                                      |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| SQLite session, moved from files                          | `solace.js`                                                                    |
-| QR or pairing code, reconnection                          | `solace.js`                                                                    |
-| LID and number, with its own cache                        | `lib/jid.js`                                                                   |
-| Group cache                                               | `lib/groupcache.js`                                                            |
-| Reading edits, votes and reactions                        | `lib/reveal.js`                                                                |
-| `hidetag`, also on a quoted message                       | `plugins/admin/tag.js`                                                         |
-| Kick, promote and demote, with the result for each person | `lib/members.js`                                                               |
-| `ghost`                                                   | `plugins/owner/ghost.js`                                                       |
-| `perMember`                                               | `plugins/fun/ciao.js`, and the roles of the game in `plugins/fun/impostore.js` |
-| Bottom sheet with a ghost reply                           | `plugins/info/menu.js`                                                         |
-| Copy button                                               | `lib/copy.js`                                                                  |
-
-Things this library can do and Solace doesn't use yet, if you want ideas: join requests, welcome messages, sticker packs, stickers with sound, scheduled messages, events, group status, message history for new members, communities, and channel management.
-
 ## Building from source
 
 The source is on the [`main` branch](https://github.com/invulnerabile/baileys). To build it:
@@ -1773,9 +1881,7 @@ Report problems in the [issues](https://github.com/invulnerabile/baileys/issues)
 
 ## Credits
 
-Made by [Horus](https://github.com/invulnerabile), with code and documentation written together with [Claude](https://claude.com/claude-code).
-
-This project exists thanks to [Baileys](https://github.com/WhiskeySockets/Baileys) by Rajeh Taher and WhiskeySockets, on which it is based, and to the people who contributed to it. Calls come from [baileys-voip](https://github.com/WhiskeySockets/Baileys/tree/master/packages/voip), by the same authors.
+Made by [Horus](https://github.com/invulnerabile).
 
 ## Disclaimer
 

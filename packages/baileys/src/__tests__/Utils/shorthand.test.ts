@@ -71,6 +71,56 @@ describe('shorthand interactive content', () => {
 		expect(out.interactive.nativeFlow.bottomSheet).toEqual({ buttonText: 'Apri', title: 'Apri', inlineButtons: 0 })
 	})
 
+	it('turns sheet into the whole bottom sheet', () => {
+		const expand = (sheet: unknown) =>
+			(
+				expandShorthandContent({
+					text: 't',
+					nativeFlow: [{ text: 'a' }, { text: 'b' }, { text: 'c' }],
+					sheet
+				} as any) as any
+			).interactive.nativeFlow.bottomSheet
+		expect(expand({ text: 'Open', title: 'Commands', outside: 1, dividers: [2] })).toEqual({
+			buttonText: 'Open',
+			title: 'Commands',
+			outside: 1,
+			dividers: [2]
+		})
+		expect(expand({ text: 'Open' })).toEqual({ buttonText: 'Open', title: 'Open' })
+	})
+
+	it.each([
+		['a wrong key in sheet', { nativeFlow: [{ text: 'a' }], sheet: { text: 'x', divider: [1] } }, /"divider"/],
+		['a sheet without text', { nativeFlow: [{ text: 'a' }], sheet: { title: 'x' } }, /sheet.*text/],
+		['sheet next to optionText', { nativeFlow: [{ text: 'a' }], sheet: { text: 'x' }, optionText: 'y' }, /not both/],
+		['a sheet without buttons', { sheet: { text: 'x' } }, /buttons/],
+		['a row without id', { nativeFlow: [{ text: 'a', sections: [{ rows: [{ title: 'R' }] }] }] }, /row .*id/],
+		['a button without text', { nativeFlow: [{ id: 'a' }] }, /quick_reply .*text/]
+	])('refuses %s', async (_, content, message) => {
+		await expect(generateWAMessageContent({ text: 't', ...content } as any, { upload } as any)).rejects.toThrow(message)
+	})
+
+	it('keeps a location as the header', async () => {
+		const content = await generateWAMessageContent(
+			{
+				location: { degreesLatitude: 41.9, degreesLongitude: 12.5 },
+				text: 'Here',
+				nativeFlow: [{ text: 'Ok', id: 'ok' }]
+			} as any,
+			{ upload } as any
+		)
+		expect(content.interactiveMessage?.header).toMatchObject({
+			hasMediaAttachment: true,
+			locationMessage: { degreesLatitude: 41.9, degreesLongitude: 12.5 }
+		})
+	})
+
+	it('passes the title of the replies that become a list', () => {
+		const out = expandShorthandContent({ text: 't', nativeFlow: [{ text: 'a' }], repliesTitle: 'More' } as any) as any
+		expect(out.interactive.nativeFlow.repliesTitle).toBe('More')
+		expect(out.repliesTitle).toBeUndefined()
+	})
+
 	it('leaves proto-shaped buttons and plain content alone', () => {
 		const proto = { text: 'x', buttons: [{ buttonId: 'a', buttonText: { displayText: 'A' } }] } as any
 		expect(expandShorthandContent(proto)).toBe(proto)

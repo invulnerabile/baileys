@@ -2,6 +2,7 @@ import { Boom } from '@hapi/boom'
 import { gunzipSync } from 'node:zlib'
 import { proto } from 'protococktail'
 import type {
+	A2uiCard,
 	RichExtractOptions,
 	RichImageAlignment,
 	RichImageUrl,
@@ -313,6 +314,12 @@ export class RichResponseBuilder {
 			}
 		}
 		this.place(part, opts)
+		return this
+	}
+
+	/** Aggiunge una scheda nativa `a2ui/1.0` */
+	addCard(card: A2uiCard, opts: RichNodeOptions = {}): this {
+		this.place({ a2ui: card }, opts)
 		return this
 	}
 

@@ -194,7 +194,7 @@ describe('RichResponseBuilder', () => {
 			view_model: { primitive: { __typename: string; trusted_sources: string[] } }
 		}
 		expect(html.__typename).toBe('GenAIUnifiedResponseSection')
-		expect(html.view_model.primitive.__typename).toBe('GenAIaeacdsnwHtmlPrimitive')
+		expect(html.view_model.primitive.__typename).toBe('FOAHtmlPrimitiveDemoDONOTUSE')
 		expect(html.view_model.primitive.trusted_sources).toEqual(['example.com'])
 
 		const action = footerActionSection('OPEN_FULL_VIEW', { buttonText: 'Apri', url: 'https://example.com' }) as {

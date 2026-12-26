@@ -1,4 +1,5 @@
 import { Boom } from '@hapi/boom'
+import { randomUUID } from 'crypto'
 import { proto } from 'protococktail'
 import type {
 	ButtonsHeader,
@@ -9,6 +10,10 @@ import type {
 	ListSection,
 	NativeFlowBottomSheet,
 	NativeFlowButton,
+	NativeFlowButtonIcon,
+	NativeFlowListRow,
+	NativeFlowListSection,
+	NativeFlowOptions,
 	NativeFlowResponseOptions,
 	ReplyButton,
 	ReplyButtonsOptions,
@@ -57,11 +62,44 @@ const BUTTON_NAME_TO_NATIVE_FLOW: { readonly [name: string]: string } = {
 /** The `<biz>` flow name that accepts any button set on the receiving side */
 const MIXED_NATIVE_FLOW = 'mixed'
 
+/** The button that opens a list */
+const LIST_NATIVE_FLOW = 'single_select'
+
+/** The `<biz>` flow name iPhone wants for a list. It hides a list sent as `mixed`. */
+const LIST_BIZ_FLOW = 'menu_options'
+
+/**
+ * The buttons that phones refuse inside `mixed`, with the `<biz>` flow name each one wants. iPhone hides
+ * the whole message when the name doesn't match, so these buttons can't share a message with others.
+ */
+const OWN_BIZ_FLOWS: { readonly [name: string]: string } = {
+	[LIST_NATIVE_FLOW]: LIST_BIZ_FLOW,
+	send_location: 'location_request_message',
+	address_message: 'address_message',
+	call_permission_request: 'call_permission_request',
+	request_contact_info: 'request_contact_info',
+	catalog_message: 'catalog_message',
+	cta_catalog: 'cta_catalog',
+	mpm: 'mpm'
+}
+
+/** The buttons iPhone always reports as unsupported. Android gives them a text only in payment reminders. */
+const REMINDER_NATIVE_FLOWS: ReadonlySet<string> = new Set(['cta_reminder', 'cta_cancel_reminder'])
+
+/** The current version of the messages that open a Flow. Android ignores the button without one. */
+const FLOW_MESSAGE_VERSION = '3'
+
 /** The flow of a copy button */
 const COPY_NATIVE_FLOW = 'cta_copy'
 
 const MAX_QUICK_REPLY_BUTTONS = 10
 const MAX_CTA_BUTTONS = 3
+
+/** With one more, iPhone hides the whole message */
+const MAX_NATIVE_FLOW_BUTTONS = 20
+
+/** The button of the list that holds several quick replies, unless `repliesTitle` is set */
+const DEFAULT_REPLIES_TITLE = 'Menu'
 
 /** Uploads one media item and returns the message content holding it. */
 export type InteractiveMediaPreparer = (
@@ -71,47 +109,194 @@ export type InteractiveMediaPreparer = (
 		| { document: WAMediaUpload; mimetype: string; fileName?: string }
 ) => Promise<WAMessageContent>
 
+const badRequest = (message: string) => new Boom(message, { statusCode: 400 })
+
+/** Every key of `T`: a key missing here, or one too many, doesn't compile */
+const keysOf = <T>(keys: Record<keyof T, true>) => Object.keys(keys)
+
+type TypedButton<Type extends string> = Extract<NativeFlowButton, { type: Type }>
+
+const INTERACTIVE_KEYS = keysOf<InteractiveMessageOptions>({
+	body: true,
+	footer: true,
+	header: true,
+	nativeFlow: true,
+	carousel: true
+})
+const HEADER_KEYS = keysOf<InteractiveHeader>({
+	title: true,
+	subtitle: true,
+	jpegThumbnail: true,
+	image: true,
+	video: true,
+	document: true,
+	mimetype: true,
+	fileName: true,
+	location: true
+})
+const NATIVE_FLOW_KEYS = keysOf<NativeFlowOptions>({
+	buttons: true,
+	bottomSheet: true,
+	repliesTitle: true,
+	hosted: true,
+	messageParamsJson: true,
+	limitedTimeOffer: true,
+	messageVersion: true,
+	copyButtonFormat: true
+})
+const BOTTOM_SHEET_KEYS = keysOf<NativeFlowBottomSheet>({
+	buttonText: true,
+	title: true,
+	outside: true,
+	dividers: true,
+	inlineButtons: true
+})
+const SECTION_KEYS = keysOf<NativeFlowListSection>({ title: true, highlightLabel: true, rows: true })
+const ROW_KEYS = keysOf<NativeFlowListRow>({ id: true, title: true, description: true, header: true })
+const RAW_BUTTON_KEYS = keysOf<Exclude<NativeFlowButton, { type: string }>>({
+	name: true,
+	buttonParamsJson: true,
+	params: true
+})
+const BUTTON_KEYS: { readonly [type: string]: string[] } = {
+	quick_reply: keysOf<TypedButton<'quick_reply'>>({ type: true, id: true, text: true, icon: true }),
+	cta_url: keysOf<TypedButton<'cta_url'>>({ type: true, text: true, url: true, merchantUrl: true, icon: true }),
+	cta_call: keysOf<TypedButton<'cta_call'>>({ type: true, text: true, phoneNumber: true, icon: true }),
+	cta_copy: keysOf<TypedButton<'cta_copy'>>({ type: true, text: true, code: true, icon: true }),
+	single_select: keysOf<TypedButton<'single_select'>>({ type: true, title: true, sections: true, icon: true }),
+	send_location: keysOf<TypedButton<'send_location'>>({ type: true, text: true }),
+	flow: keysOf<TypedButton<'flow'>>({
+		type: true,
+		text: true,
+		flowId: true,
+		flowToken: true,
+		action: true,
+		screen: true,
+		data: true,
+		mode: true,
+		icon: true,
+		messageVersion: true
+	})
+}
+
+/** Refuses a key nothing reads: it is a typo, and the message would go out without what it meant */
+const checkKeys = (where: string, value: object, known: readonly string[]) => {
+	const wrong = Object.entries(value).find(([key, entry]) => entry !== undefined && !known.includes(key))
+	if (wrong) {
+		throw badRequest(`Unknown key "${wrong[0]}" in ${where}; use ${known.join(', ')}`)
+	}
+}
+
+/** Refuses a value without one of the fields phones need */
+const checkRequired = <T extends object>(where: string, value: T, required: readonly (keyof T & string)[]) => {
+	const missing = required.find(key => value[key] === undefined || value[key] === null || value[key] === '')
+	if (missing) {
+		throw badRequest(`${where} needs ${missing}`)
+	}
+}
+
+/** The parameters of an icon. Android shows `default` only next to `has_multiple_buttons`. */
+const iconParams = (icon: NativeFlowButtonIcon | undefined) =>
+	icon ? { icon, ...(icon === 'default' ? { has_multiple_buttons: true } : {}) } : {}
+
+const buildFlowButtonParams = (button: Extract<NativeFlowButton, { type: 'flow' }>) => {
+	const { text, flowId, screen, data, action = 'navigate' } = button
+	if (!text || !flowId) {
+		throw new Boom('A flow button needs text and flowId', { statusCode: 400 })
+	}
+
+	if ((data || screen) && action !== 'navigate') {
+		throw new Boom('screen and data of a flow button work only with action navigate', { statusCode: 400 })
+	}
+
+	if (data && !screen) {
+		throw new Boom('A flow button with data needs the screen it is for', { statusCode: 400 })
+	}
+
+	return {
+		flow_message_version: button.messageVersion ?? FLOW_MESSAGE_VERSION,
+		flow_token: button.flowToken ?? randomUUID(),
+		flow_id: flowId,
+		flow_cta: text,
+		flow_action: action,
+		...(screen ? { flow_action_payload: { screen, ...(data ? { data } : {}) } } : {}),
+		...(button.mode ? { mode: button.mode } : {}),
+		...(button.icon ? { has_cta_icon: true, ...iconParams(button.icon) } : {})
+	}
+}
+
 /**
  * Builds one button.
  *
  * @param button - the button
  * @returns the button in WhatsApp's format
+ * @throws `Boom` 400 if a field is missing or unknown
  */
 export const buildNativeFlowButton = (
 	button: NativeFlowButton
 ): proto.Message.InteractiveMessage.NativeFlowMessage.INativeFlowButton => {
 	if (!('type' in button)) {
+		checkKeys(`the ${button.name} button`, button, RAW_BUTTON_KEYS)
 		return {
 			name: button.name,
 			buttonParamsJson: button.buttonParamsJson ?? JSON.stringify(button.params ?? {})
 		}
 	}
 
+	if (Object.prototype.hasOwnProperty.call(BUTTON_KEYS, button.type)) {
+		checkKeys(`the ${button.type} button`, button, BUTTON_KEYS[button.type]!)
+	}
+
 	switch (button.type) {
 		case 'quick_reply':
-			return { name: 'quick_reply', buttonParamsJson: JSON.stringify({ display_text: button.text, id: button.id }) }
+			checkRequired('A quick_reply button', button, ['text', 'id'])
+			return {
+				name: 'quick_reply',
+				buttonParamsJson: JSON.stringify({ display_text: button.text, id: button.id, ...iconParams(button.icon) })
+			}
 		case 'cta_url':
+			checkRequired('A cta_url button', button, ['text', 'url'])
 			return {
 				name: 'cta_url',
 				buttonParamsJson: JSON.stringify({
 					display_text: button.text,
 					url: button.url,
-					...(button.merchantUrl ? { merchant_url: button.merchantUrl } : {})
+					...(button.merchantUrl ? { merchant_url: button.merchantUrl } : {}),
+					...iconParams(button.icon)
 				})
 			}
 		case 'cta_call':
+			checkRequired('A cta_call button', button, ['text', 'phoneNumber'])
 			return {
 				name: 'cta_call',
-				buttonParamsJson: JSON.stringify({ display_text: button.text, phone_number: button.phoneNumber })
+				buttonParamsJson: JSON.stringify({
+					display_text: button.text,
+					phone_number: button.phoneNumber,
+					...iconParams(button.icon)
+				})
 			}
 		case 'cta_copy':
+			checkRequired('A cta_copy button', button, ['text', 'code'])
 			return {
 				name: 'cta_copy',
-				buttonParamsJson: JSON.stringify({ display_text: button.text, copy_code: button.code })
+				buttonParamsJson: JSON.stringify({
+					display_text: button.text,
+					copy_code: button.code,
+					...iconParams(button.icon)
+				})
 			}
 		case 'single_select':
+			checkRequired('A single_select button', button, ['title', 'sections'])
 			if (!button.sections.some(section => section.rows.length)) {
 				throw new Boom('single_select needs at least one row', { statusCode: 400 })
+			}
+
+			for (const section of button.sections) {
+				checkKeys('a section of a single_select', section, SECTION_KEYS)
+				for (const row of section.rows) {
+					checkKeys('a row of a single_select', row, ROW_KEYS)
+					checkRequired('A row of a single_select', row, ['id', 'title'])
+				}
 			}
 
 			return {
@@ -127,7 +312,8 @@ export const buildNativeFlowButton = (
 							description: row.description ?? '',
 							id: row.id
 						}))
-					}))
+					})),
+					...iconParams(button.icon)
 				})
 			}
 		case 'send_location':
@@ -135,6 +321,8 @@ export const buildNativeFlowButton = (
 				name: 'send_location',
 				buttonParamsJson: JSON.stringify(button.text ? { display_text: button.text } : {})
 			}
+		case 'flow':
+			return { name: 'galaxy_message', buttonParamsJson: JSON.stringify(buildFlowButtonParams(button)) }
 		default:
 			throw new Boom(
 				`Unknown native flow button type "${(button as { type: string }).type}"; use list for a menu, or pass { name, params } for another flow`,
@@ -204,10 +392,125 @@ const checkNativeFlowButtonGrouping = (
 	}
 }
 
+type NativeFlowProtoButton = proto.Message.InteractiveMessage.NativeFlowMessage.INativeFlowButton
+
+const isListButton = (button: NativeFlowProtoButton) => button.name === LIST_NATIVE_FLOW
+
+const isReplyButton = (button: NativeFlowProtoButton) => button.name === 'quick_reply'
+
+/** The `<biz>` flow name phones want for a button */
+const bizFlowOf = ({ name }: NativeFlowProtoButton) =>
+	name && Object.prototype.hasOwnProperty.call(OWN_BIZ_FLOWS, name) ? OWN_BIZ_FLOWS[name]! : MIXED_NATIVE_FLOW
+
+/**
+ * Whether the message is one reply button and one list, with nothing a `buttonsMessage` cannot carry.
+ * It is the only mix of a list and another button that iPhone shows: with a third button it says
+ * that the app version does not support the message.
+ */
+const isReplyButtonWithList = (
+	{ body, header, nativeFlow }: InteractiveMessageOptions,
+	buttons: NativeFlowProtoButton[]
+): boolean =>
+	buttons.length === 2 &&
+	buttons.some(isListButton) &&
+	buttons.some(isReplyButton) &&
+	!!body &&
+	!header?.subtitle &&
+	!header?.image &&
+	!header?.video &&
+	!header?.document &&
+	!header?.location &&
+	!header?.jpegThumbnail &&
+	!nativeFlow?.bottomSheet &&
+	!nativeFlow?.limitedTimeOffer &&
+	!nativeFlow?.messageParamsJson &&
+	!nativeFlow?.hosted
+
+/** The row that does what a quick reply does: the answer carries the same ID */
+const replyToRow = ({ buttonParamsJson }: NativeFlowProtoButton) => {
+	let params: { id?: string; display_text?: string }
+	try {
+		params = JSON.parse(buttonParamsJson || '{}')
+	} catch {
+		throw badRequest('The buttonParamsJson of a quick_reply is not valid JSON')
+	}
+
+	const { id, display_text: title } = params
+	checkRequired('A quick_reply next to a single_select', { id, display_text: title }, ['display_text', 'id'])
+	return { header: '', title, description: '', id }
+}
+
+/**
+ * iPhone shows a list only next to other lists, so the quick replies of the message become the rows of one
+ * more list, where the first of them was. The sheet follows: its indices count the new buttons.
+ */
+const gatherReplies = (
+	options: InteractiveMessageOptions,
+	buttons: NativeFlowProtoButton[]
+): { buttons: NativeFlowProtoButton[]; bottomSheet?: NativeFlowBottomSheet } => {
+	const bottomSheet = options.nativeFlow?.bottomSheet
+	if (!buttons.some(isListButton) || buttons.every(isListButton) || isReplyButtonWithList(options, buttons)) {
+		return { buttons, bottomSheet }
+	}
+
+	const other = buttons.find(button => !isListButton(button) && !isReplyButton(button))
+	if (other) {
+		throw badRequest(
+			`iPhone hides a message that has a single_select next to a ${other.name} button; send them in two messages`
+		)
+	}
+
+	const rows = buttons.filter(isReplyButton).map(replyToRow)
+	const title = options.nativeFlow?.repliesTitle || (rows.length === 1 ? rows[0]!.title : DEFAULT_REPLIES_TITLE)
+	const replies = {
+		name: LIST_NATIVE_FLOW,
+		buttonParamsJson: JSON.stringify({ title, sections: [{ title: '', rows }] })
+	}
+	const firstReply = buttons.findIndex(isReplyButton)
+	const kept = buttons
+		.map((button, index) => ({ button: index === firstReply ? replies : button, index }))
+		.filter(({ button }) => isListButton(button))
+	const moved = (index: number) => kept.filter(entry => entry.index < index).length
+	return {
+		buttons: kept.map(({ button }) => button),
+		bottomSheet: bottomSheet && {
+			buttonText: bottomSheet.buttonText,
+			title: bottomSheet.title,
+			outside: moved(buttonsOutside(bottomSheet)),
+			dividers: [...new Set(bottomSheet.dividers?.map(moved))]
+		}
+	}
+}
+
+const checkNativeFlowButtons = (
+	options: InteractiveMessageOptions,
+	buttons: NativeFlowProtoButton[],
+	logger?: ILogger
+) => {
+	const names = buttons.map(b => b.name)
+	if (names.some(name => name && REMINDER_NATIVE_FLOWS.has(name))) {
+		logger?.warn(
+			{ names },
+			'iPhone never shows cta_reminder and Android shows it without text; send an event with reminderOffsetSec instead'
+		)
+	}
+
+	const alone = buttons.find(button => !isListButton(button) && bizFlowOf(button) !== MIXED_NATIVE_FLOW)
+	if (alone && new Set(buttons.map(bizFlowOf)).size > 1) {
+		logger?.warn({ names }, `iPhone hides a message that has ${alone.name} next to other buttons; send it alone`)
+	}
+
+	if (!buttons.some(isListButton) && !options.nativeFlow?.bottomSheet) {
+		// a sheet takes any mix of buttons, the grouping rules apply to buttons shown in the message
+		checkNativeFlowButtonGrouping(buttons, logger)
+	}
+}
+
 const buildInteractiveHeader = async (
 	header: InteractiveHeader,
 	prepareMedia: InteractiveMediaPreparer
 ): Promise<proto.Message.InteractiveMessage.IHeader> => {
+	checkKeys('the header', header, HEADER_KEYS)
 	const media = [header.image, header.video, header.document, header.location].filter(m => m !== undefined)
 	if (media.length > 1) {
 		throw new Boom('An interactive header can carry only one of image, video, document or location', {
@@ -242,6 +545,30 @@ const buildInteractiveHeader = async (
 	return result
 }
 
+/**
+ * How many buttons stay in the message. Both apps read a limit below 1 as 1, and count in it the button that
+ * opens the sheet (Android: InteractiveButtonsRowContentLayout draws `limit - 1` of them).
+ */
+const buttonsOutside = ({ outside, inlineButtons }: NativeFlowBottomSheet) =>
+	outside ?? Math.max(inlineButtons ?? 1, 1) - 1
+
+const checkBottomSheet = (sheet: NativeFlowBottomSheet, count: number) => {
+	checkKeys('bottomSheet', sheet, BOTTOM_SHEET_KEYS)
+	checkRequired('bottomSheet', sheet, ['buttonText', 'title'])
+	const { outside, inlineButtons, dividers = [] } = sheet
+	if (outside !== undefined && inlineButtons !== undefined) {
+		throw badRequest('Set outside or inlineButtons in bottomSheet, not both')
+	}
+
+	if (outside !== undefined && (!Number.isInteger(outside) || outside < 0)) {
+		throw badRequest('outside in bottomSheet must be a whole number, 0 or more')
+	}
+
+	if (dividers.some(index => !Number.isInteger(index) || index < 0 || index >= count)) {
+		throw badRequest(`dividers in bottomSheet must be indices of the ${count} buttons, counted from 0`)
+	}
+}
+
 /** Merges the bottom sheet into the message params, keeping any other params given */
 const buildMessageParamsJson = (
 	messageParamsJson: string | undefined,
@@ -261,7 +588,7 @@ const buildMessageParamsJson = (
 	}
 
 	params.bottom_sheet = {
-		in_thread_buttons_limit: bottomSheet.inlineButtons ?? 1,
+		in_thread_buttons_limit: buttonsOutside(bottomSheet) + 1,
 		divider_indices: bottomSheet.dividers ?? [],
 		list_title: bottomSheet.title,
 		button_title: bottomSheet.buttonText
@@ -306,22 +633,20 @@ const mergeLimitedTimeOfferParams = (
  * @param prepareMedia - uploads a file
  * @param logger - gets warnings
  * @returns the message
- * @throws `Boom` 400 if there isn't exactly one of `nativeFlow` and `carousel`, or a button is invalid
+ * @throws `Boom` 400 if there isn't exactly one of `nativeFlow` and `carousel`, if a key is unknown or a
+ * button invalid, or if iPhone would hide the message: over 20 buttons, or a list next to a link
  */
 export const buildInteractiveMessage = async (
 	options: InteractiveMessageOptions,
 	prepareMedia: InteractiveMediaPreparer,
 	logger?: ILogger
 ): Promise<proto.Message.IInteractiveMessage> => {
+	checkKeys('interactive', options, INTERACTIVE_KEYS)
 	if (!!options.nativeFlow === !!options.carousel) {
 		throw new Boom('Set exactly one of interactive.nativeFlow or interactive.carousel', { statusCode: 400 })
 	}
 
 	const message: proto.Message.IInteractiveMessage = {}
-	if (options.header) {
-		message.header = await buildInteractiveHeader(options.header, prepareMedia)
-	}
-
 	if (options.body !== undefined) {
 		message.body = { text: options.body }
 	}
@@ -331,12 +656,24 @@ export const buildInteractiveMessage = async (
 	}
 
 	if (options.nativeFlow) {
-		const { bottomSheet } = options.nativeFlow
-		const buttons = options.nativeFlow.buttons.map(buildNativeFlowButton)
-		// a sheet takes any mix of buttons, the grouping rules apply to buttons shown in the message
-		if (!bottomSheet) {
-			checkNativeFlowButtonGrouping(buttons, logger)
+		checkKeys('nativeFlow', options.nativeFlow, NATIVE_FLOW_KEYS)
+		const given = options.nativeFlow.buttons.map(buildNativeFlowButton)
+		if (options.nativeFlow.bottomSheet) {
+			checkBottomSheet(options.nativeFlow.bottomSheet, given.length)
 		}
+
+		const { buttons, bottomSheet } = gatherReplies(options, given)
+		if (buttons.length > MAX_NATIVE_FLOW_BUTTONS) {
+			throw badRequest(`iPhone hides a message with ${buttons.length} buttons; send at most ${MAX_NATIVE_FLOW_BUTTONS}`)
+		}
+
+		if (bottomSheet?.outside && buttons.length - bottomSheet.outside < 2) {
+			throw badRequest(
+				`outside: ${bottomSheet.outside} leaves too few of the ${buttons.length} buttons for the sheet; it needs at least 2`
+			)
+		}
+
+		checkNativeFlowButtons(options, buttons, logger)
 
 		message.nativeFlowMessage = {
 			buttons,
@@ -356,12 +693,12 @@ export const buildInteractiveMessage = async (
 		message.carouselMessage = {
 			cards: await Promise.all(
 				cards.map(async card => {
+					const buttons = card.buttons.map(buildNativeFlowButton)
 					const header = await buildInteractiveHeader(card.header, prepareMedia)
 					if (!header.imageMessage && !header.videoMessage) {
 						throw new Boom('Each carousel card needs an image or video header', { statusCode: 400 })
 					}
 
-					const buttons = card.buttons.map(buildNativeFlowButton)
 					checkNativeFlowButtonGrouping(buttons, logger)
 					return {
 						header,
@@ -374,6 +711,11 @@ export const buildInteractiveMessage = async (
 			carouselCardType: options.carousel.cardType,
 			messageVersion: options.carousel.messageVersion ?? 1
 		}
+	}
+
+	// last, so a mistake in the buttons is found before the media is uploaded
+	if (options.header) {
+		message.header = await buildInteractiveHeader(options.header, prepareMedia)
 	}
 
 	return message
@@ -763,8 +1105,37 @@ export const patchInteractiveMessageForDevice = (message: proto.IMessage, recipi
 	}
 }
 
+/** Turns one reply button and one list into the `buttonsMessage` that iPhone and Android both show */
+const toReplyButtonWithList = (
+	{ header, body, footer }: proto.Message.IInteractiveMessage,
+	buttons: NativeFlowProtoButton[]
+): proto.Message.IButtonsMessage => {
+	const { HeaderType, Button } = proto.Message.ButtonsMessage
+	return {
+		...(header?.title ? { text: header.title } : {}),
+		headerType: header?.title ? HeaderType.TEXT : HeaderType.EMPTY,
+		contentText: body?.text,
+		footerText: footer?.text,
+		buttons: buttons.map(button => {
+			const params = JSON.parse(button.buttonParamsJson ?? '{}') as { [key: string]: string | undefined }
+			return isListButton(button)
+				? {
+						buttonId: LIST_NATIVE_FLOW,
+						buttonText: { displayText: params.title },
+						type: Button.Type.NATIVE_FLOW,
+						nativeFlowInfo: { name: LIST_NATIVE_FLOW, paramsJson: button.buttonParamsJson }
+					}
+				: { buttonId: params.id, buttonText: { displayText: params.display_text }, type: Button.Type.RESPONSE }
+		})
+	}
+}
+
 /**
  * Builds the message content for `interactive`.
+ *
+ * One quick reply and one `single_select` become a `buttonsMessage`, the only form in which iPhone
+ * shows a list next to another button. In any other mix of the two, the quick replies become the rows of
+ * one more list.
  *
  * With the default `copyButtonFormat: 'auto'`, this returns `{ interactiveMessage }` and 1:1 sends apply
  * {@link patchInteractiveMessageForDevice} per device. Explicit `'offer'`, `'wrapped'` and `'interactive'`
@@ -781,6 +1152,11 @@ export const buildInteractiveContent = async (
 	logger?: ILogger
 ): Promise<WAMessageContent> => {
 	const interactiveMessage = await buildInteractiveMessage(options, prepareMedia, logger)
+	const buttons = interactiveMessage.nativeFlowMessage?.buttons ?? []
+	if (isReplyButtonWithList(options, buttons)) {
+		return { buttonsMessage: toReplyButtonWithList(interactiveMessage, buttons) }
+	}
+
 	const format = options.nativeFlow?.copyButtonFormat ?? 'auto'
 
 	if (options.nativeFlow && hasCopyButton(interactiveMessage)) {
@@ -1000,20 +1376,29 @@ const knownNativeFlow = (name: string | null | undefined) =>
 		: undefined
 
 /**
- * Native flow name for the `<biz>` node: always `mixed` for an interactive message. WA Web accepts
- * `mixed` for any button set (WAWebE2EProtoUtils.isValidNativeFlowName) and still validates each flow
- * from the buttons themselves.
+ * Native flow name for the `<biz>` node.
+ *
+ * - `menu_options` when the message has only lists, or a list next to reply buttons of a `buttonsMessage`:
+ *   iPhone hides a list sent as `mixed`. Android shows it too, unless the message is in a view once wrapper.
+ * - the name of its own flow when the buttons are all of a kind phones refuse inside `mixed`, for example
+ *   `location_request_message` for `send_location`.
+ * - `mixed` for any other interactive message. WA Web accepts it for any button set
+ *   (WAWebE2EProtoUtils.isValidNativeFlowName) and still validates each flow from the buttons themselves.
  *
  * @param content - the message content
- * @returns `'mixed'`, or `undefined` if it isn't an interactive message
+ * @returns the name, or `undefined` if the message has no native flow
  */
 export const getNativeFlowName = (content: WAMessageContent | null | undefined): string | undefined => {
 	const interactive = content?.interactiveMessage
 	if (interactive && !interactive.shopStorefrontMessage) {
-		return MIXED_NATIVE_FLOW
+		const buttons = interactive.nativeFlowMessage?.buttons ?? []
+		const flows = new Set(buttons.map(bizFlowOf))
+		return flows.size === 1 ? [...flows][0] : MIXED_NATIVE_FLOW
 	}
 
-	return undefined
+	return content?.buttonsMessage?.buttons?.some(button => button.nativeFlowInfo?.name === LIST_NATIVE_FLOW)
+		? LIST_BIZ_FLOW
+		: undefined
 }
 
 const unwrap = (content: WAMessageContent | null | undefined) => {
@@ -1047,8 +1432,8 @@ const hostedBizNode = (child: BinaryNode): BinaryNode => ({
  * decided in one place for every send path. Each type gets the node WA Web reads on receive
  * (WAWebHandleMsgParser, WAWebHandleMsgValidate):
  *
- * - interactive message: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="mixed"/></interactive></biz>`,
- *   named by {@link getNativeFlowName}. WA Web omits `v` on `<native_flow>`, but receivers show no buttons
+ * - interactive message, and reply button with a list:
+ *   `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="mixed"/></interactive></biz>`, named by {@link getNativeFlowName}. WA Web omits `v` on `<native_flow>`, but receivers show no buttons
  *   without `v="9"`.
  * - list: `<biz><list type="product_list" v="2"/></biz>`, for every list type. Receivers drop a list without the
  *   node, and the server does not deliver one sent with `type="single_select"` (it can answer with error 405).

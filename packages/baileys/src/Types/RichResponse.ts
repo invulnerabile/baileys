@@ -66,6 +66,31 @@ export type RichInlineEntity =
 
 export type RichImageAlignment = 'leading' | 'trailing' | 'center'
 
+/**
+ * One piece of a card, for example `{ component: 'Header', title: 'Hi' }`. The other fields depend on the
+ * component. Where a component takes others (`child`, `children`, the `child` of a tab) you can write them
+ * in place: they get an `id` on their own.
+ */
+export type A2uiComponent = {
+	/** the kind, for example `Text`, `Stats`, `Table`, `Chart`, `Timeline`, `QuizQuestion` */
+	component: string
+	/** needed only to refer to it by name */
+	id?: string
+	[field: string]: unknown
+}
+
+/** A native card in the `a2ui/1.0` format: charts, tables, quizzes, timelines */
+export type A2uiCard = {
+	/** the pieces, one under the other */
+	components: A2uiComponent[]
+	/** shown by the apps that don't draw the card */
+	fallbackText: string
+	/** colours of the card, for example `blue` or `violet` */
+	palette?: string
+	/** values read by the components with `{ '@path': '/name' }` */
+	data?: Record<string, unknown>
+}
+
 /** One block of a rich response, shown in the order given */
 export type RichResponsePart =
 	/** text with WhatsApp formatting; markdown-like links become inline entities */
@@ -153,6 +178,10 @@ export type RichResponsePart =
 				}[]
 			}
 	  }
+	/** a native card; WhatsApp decides which accounts see it, the others get `fallbackText` */
+	| { a2ui: A2uiCard }
+	/** a section made by a helper (`htmlSection`, `suggestSection`, `fileSection`...) */
+	| { section: object }
 
 /**
  * A message in the format WhatsApp uses for AI answers. It goes out as a forwarded AI message, the only

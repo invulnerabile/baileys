@@ -49,6 +49,14 @@ export type NativeFlowListSection = {
 }
 
 /**
+ * The icons a button can ask for: a clipboard, a page, a gift card and a thumbs up.
+ *
+ * Android reads it on every button. iPhone reads it only on a `flow` button, and gives every other
+ * button the icon of its type. Neither app knows other names.
+ */
+export type NativeFlowButtonIcon = 'default' | 'document' | 'promotion' | 'review'
+
+/**
  * A native flow button.
  *
  * The typed variants build `buttonParamsJson` for you. Use `{ name, buttonParamsJson }` (or
@@ -64,6 +72,8 @@ export type NativeFlowButton =
 			id: string
 			/** The text on the button. */
 			text: string
+			/** The icon, on Android only. */
+			icon?: NativeFlowButtonIcon
 	  }
 	| {
 			type: 'cta_url'
@@ -73,6 +83,8 @@ export type NativeFlowButton =
 			url: string
 			/** The link of the business, if it is different. */
 			merchantUrl?: string
+			/** The icon, on Android only. */
+			icon?: NativeFlowButtonIcon
 	  }
 	| {
 			type: 'cta_call'
@@ -80,6 +92,8 @@ export type NativeFlowButton =
 			text: string
 			/** The number to call. */
 			phoneNumber: string
+			/** The icon, on Android only. */
+			icon?: NativeFlowButtonIcon
 	  }
 	| {
 			type: 'cta_copy'
@@ -87,19 +101,54 @@ export type NativeFlowButton =
 			text: string
 			/** The text to copy. */
 			code: string
+			/** The icon, on Android only. */
+			icon?: NativeFlowButtonIcon
 	  }
-	/** Not shown on iPhone or WhatsApp Web. Prefer `list`, which every client shows. */
+	/**
+	 * Opens a list. iPhone shows it next to other lists, or next to one `quick_reply` in a message with no
+	 * sheet or media. With more replies, or with a sheet or media, the replies become the rows of one more
+	 * list. A list next to any other button is refused with an error, because iPhone hides the message.
+	 * Not shown on WhatsApp Web: `list` is shown by every client.
+	 */
 	| {
 			type: 'single_select'
 			/** The text on the button that opens the list. */
 			title: string
 			/** The rows to pick from, in groups. */
 			sections: NativeFlowListSection[]
+			/** The icon, on Android only. */
+			icon?: NativeFlowButtonIcon
 	  }
-	/** Not shown on iPhone, Android or WhatsApp Web. Prefer `requestLocation`. */
+	/**
+	 * Opens a WhatsApp Flow (a form), sent as `galaxy_message`. The Flow must exist on Meta's side and
+	 * belong to the business that sends the message: from a normal account the button shows, but the form
+	 * does not open.
+	 */
+	| {
+			type: 'flow'
+			/** The text on the button. */
+			text: string
+			/** The ID of the Flow. */
+			flowId: string
+			/** Comes back with the answer. A random one when missing. */
+			flowToken?: string
+			/** `navigate` (default) opens `screen`; `data_exchange` asks the Flow's endpoint for it. */
+			action?: 'navigate' | 'data_exchange'
+			/** The first screen to open, for `navigate`. */
+			screen?: string
+			/** Data for the first screen, for `navigate`. Needs `screen`. */
+			data?: Record<string, unknown>
+			/** `draft` opens a Flow that isn't published yet. Defaults to `published`. */
+			mode?: 'draft' | 'published'
+			/** The icon, on iPhone and Android. */
+			icon?: NativeFlowButtonIcon
+			/** Defaults to `'3'`, the current version. */
+			messageVersion?: string
+	  }
+	/** Asks for a location. Send it alone: iPhone hides a message that has another button next to it. */
 	| {
 			type: 'send_location'
-			/** The text on the button. */
+			/** The text on the button. iPhone shows its own text instead. */
 			text?: string
 	  }
 	| {
@@ -113,18 +162,27 @@ export type NativeFlowButton =
 
 /**
  * Puts the buttons in a sheet that opens from one button of the message, as a list.
- * Inside the sheet quick replies, links and a `single_select` (a list inside the list)
- * can be mixed freely.
+ * Quick replies and links can be mixed freely in it. A list (`single_select`) can't be next to a link.
  */
 export type NativeFlowBottomSheet = {
-	/** label of the button that opens the sheet */
+	/** The text on the button that opens the sheet. */
 	buttonText: string
-	/** title shown at the top of the sheet */
+	/** The title at the top of the sheet. */
 	title: string
-	/** how many buttons stay in the message itself, outside the sheet; defaults to 1 */
-	inlineButtons?: number
-	/** indices of the buttons a divider line is drawn after */
+	/**
+	 * How many buttons, from the first, also stay in the message, above the one that opens the sheet.
+	 * The sheet needs at least 2 more: without them Android shows every button and no sheet. Defaults to 0.
+	 */
+	outside?: number
+	/** The indices, from 0, of the buttons that start a new group. */
 	dividers?: number[]
+	/**
+	 * WhatsApp's own limit, which counts the button that opens the sheet too: 2 leaves one button outside.
+	 * Defaults to 1.
+	 *
+	 * @deprecated Use `outside`.
+	 */
+	inlineButtons?: number
 }
 
 /**
@@ -145,10 +203,18 @@ export type LimitedTimeOfferOptions = {
 
 /** The buttons of an interactive message. */
 export type NativeFlowOptions = {
-	/** The buttons: up to 10 quick replies, or up to 3 other buttons. */
+	/**
+	 * The buttons, up to 20: iPhone hides a message with more. WhatsApp Web shows up to 10 quick replies, or
+	 * up to 3 other buttons.
+	 */
 	buttons: NativeFlowButton[]
-	/** show the buttons in a sheet, as a list */
+	/** Shows the buttons in a sheet, as a list. */
 	bottomSheet?: NativeFlowBottomSheet
+	/**
+	 * The button of the list that holds the quick replies, when they are next to a `single_select`. Defaults
+	 * to the text of the reply when there is one, else to `Menu`.
+	 */
+	repliesTitle?: string
 	/**
 	 * Experimental: mark the message as sent by a hosted business (the official API), as the
 	 * phone apps expect for flows (`galaxy_message`). Not verified to make them open.

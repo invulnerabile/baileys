@@ -65,8 +65,8 @@ function fakeSocket() {
 			calls.push(`group ${jid}`)
 			return { id: jid, participants: [{ id: companion }, { id: '777@lid' }, { id: peer }] }
 		},
-		async assertSessions(jids: string[]) {
-			calls.push(`sessions ${jids.join(',')}`)
+		async assertSessions(jids: string[], force?: boolean) {
+			calls.push(`sessions ${jids.join(',')}${force ? ' force' : ''}`)
 		},
 		signalRepository: {
 			lidMapping: {
@@ -279,10 +279,71 @@ test('userDevices queries usync once, drops hosted devices and duplicates, and s
 	assert.deepEqual(calls, [`devices ${peer},777@lid true false`])
 })
 
-test('groupParticipants returns deduplicated member user jids', async () => {
+test('groupParticipants returns deduplicated members, without the ones that have no device', async () => {
 	const { host, calls } = fakeSocket()
+	assert.deepEqual(await host.groupParticipants('120363@g.us'), [peer])
+	assert.deepEqual(calls, ['group 120363@g.us', `devices ${peer},777@lid true false`])
+})
+
+test('groupParticipants keeps us and at most 31 others', async () => {
+	const { fake, host } = fakeSocket()
+	const others = Array.from({ length: 49 }, (_, i) => `${1000 + i}@lid`)
+	fake.groupMetadata = async jid => ({ id: jid, participants: [...others, '888@lid'].map(id => ({ id })) })
+	fake.getUSyncDevices = async jids => jids.map(jid => ({ jid }))
+	assert.deepEqual(await host.groupParticipants('120363@g.us'), ['888@lid', ...others.slice(0, 31)])
+})
+
+test('groupParticipants keeps every member when the devices match none of them', async () => {
+	const { fake, host } = fakeSocket()
+	fake.getUSyncDevices = async () => [{ jid: '5555@s.whatsapp.net' }]
 	assert.deepEqual(await host.groupParticipants('120363@g.us'), [peer, '777@lid'])
-	assert.deepEqual(calls, ['group 120363@g.us'])
+})
+
+test('encryptForDevices rebuilds a stale session once and keys the device', async () => {
+	const { fake, host, calls, errors } = fakeSocket()
+	const encrypt = fake.signalRepository.encryptMessage
+	let stale = true
+	fake.signalRepository.encryptMessage = options => {
+		if (options.jid !== companion || !stale) return encrypt(options)
+		stale = false
+		return Promise.reject(new Error('missing session'))
+	}
+	const keys = await host.encryptForDevices([peer, companion], plaintext, 'requireAll')
+	assert.deepEqual(
+		keys.deviceKeys.map(({ jid }) => jid),
+		[peer, companion]
+	)
+	assert.ok(calls.includes(`sessions ${companion} force`))
+	assert.equal(errors.length, 0)
+})
+
+test('call stanzas reach the engine with a roster and a relay it can read', async () => {
+	const { fake, sock } = fakeSocket()
+	const hook = withHook(fake)
+	const user = (id: number, state: string): BinaryNode => ({ tag: 'user', attrs: { jid: `${id}@lid`, state } })
+	const received: BinaryNode[] = []
+	tapCallStanzas(sock, async bytes => void received.push(await decodeBinaryNode(Buffer.from(bytes))))
+	const update = (attrs: BinaryNode['attrs'], users: BinaryNode[], relay: BinaryNode['attrs']): BinaryNode => ({
+		tag: 'call',
+		attrs: { id: 'stanza.2', from: peer },
+		content: [
+			{ tag: 'group_info', attrs, content: users },
+			{ tag: 'relay', attrs: {}, content: [{ tag: 'te2', attrs: relay }] }
+		]
+	})
+
+	const invited = Array.from({ length: 60 }, (_, i) => user(1000 + i, 'invited'))
+	await hook.handler!(update({ 'connected-limit': '64' }, [...invited, user(1, 'connected')], { token_id: '1' }))
+	const [info, relay] = received[0]!.content as BinaryNode[]
+	const users = info!.content as BinaryNode[]
+	assert.equal(info!.attrs['connected-limit'], '32')
+	assert.equal(users.length, 32)
+	assert.ok(users.some(({ attrs }) => attrs.jid === '1@lid'))
+	assert.deepEqual({ ...(relay!.content as BinaryNode[])[0]!.attrs }, { token_id: '1', auth_token_id: '0' })
+
+	const fine = update({ 'connected-limit': '32' }, [user(1, 'connected')], { token_id: '1', auth_token_id: '2' })
+	await hook.handler!(fine)
+	assert.deepEqual(encodeBinaryNode(received[1]!), encodeBinaryNode(fine))
 })
 
 test('encryptForDevices keys the given devices without a usync query and attaches the identity for a pkmsg', async () => {

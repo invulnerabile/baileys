@@ -1046,6 +1046,72 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 	return patch
 }
 
+/** the change without its secrets, which must not end up in the logs */
+const sanitizeSyncActionForLog = (syncAction: ChatMutation): ChatMutation => {
+	const value = syncAction.syncAction?.value
+	if (!value) {
+		return syncAction
+	}
+
+	const hasSecret =
+		!!value.sharedDeviceSecretAction?.secret ||
+		!!value.hatchCvmSecretAction?.secret ||
+		!!value.wasaRootSecretAction?.secrets?.some(entry => entry.rootSecret) ||
+		!!value.nctSaltSyncAction?.salt ||
+		!!value.chatLockSettings?.secretCode
+
+	if (!hasSecret) {
+		return syncAction
+	}
+
+	const redactedValue: Record<string, unknown> = { ...value }
+	if (value.sharedDeviceSecretAction) {
+		redactedValue.sharedDeviceSecretAction = {
+			...value.sharedDeviceSecretAction,
+			secret: value.sharedDeviceSecretAction.secret ? '[redacted]' : undefined
+		}
+	}
+
+	if (value.hatchCvmSecretAction) {
+		redactedValue.hatchCvmSecretAction = {
+			...value.hatchCvmSecretAction,
+			secret: value.hatchCvmSecretAction.secret ? '[redacted]' : undefined
+		}
+	}
+
+	if (value.wasaRootSecretAction) {
+		redactedValue.wasaRootSecretAction = {
+			...value.wasaRootSecretAction,
+			secrets: value.wasaRootSecretAction.secrets?.map(entry => ({
+				...entry,
+				rootSecret: entry.rootSecret ? '[redacted]' : undefined
+			}))
+		}
+	}
+
+	if (value.nctSaltSyncAction) {
+		redactedValue.nctSaltSyncAction = {
+			...value.nctSaltSyncAction,
+			salt: value.nctSaltSyncAction.salt ? '[redacted]' : undefined
+		}
+	}
+
+	if (value.chatLockSettings?.secretCode) {
+		redactedValue.chatLockSettings = {
+			...value.chatLockSettings,
+			secretCode: '[redacted]'
+		}
+	}
+
+	return {
+		...syncAction,
+		syncAction: {
+			...syncAction.syncAction,
+			value: redactedValue as proto.ISyncActionValue
+		}
+	}
+}
+
 /**
  * Emits the events for a decrypted change, such as `chats.update` or `contacts.upsert`.
  *
@@ -1065,7 +1131,8 @@ export const processSyncAction = (
 	const isInitialSync = !!initialSyncOpts
 	const accountSettings = initialSyncOpts?.accountSettings
 
-	logger?.trace({ syncAction, initialSync: !!initialSyncOpts }, 'processing sync action')
+	const loggableSyncAction = sanitizeSyncActionForLog(syncAction)
+	logger?.trace({ syncAction: loggableSyncAction, initialSync: !!initialSyncOpts }, 'processing sync action')
 
 	const {
 		syncAction: { value: action },
@@ -1319,8 +1386,10 @@ export const processSyncAction = (
 	} else if (action?.nctSaltSyncAction) {
 		const { salt } = action.nctSaltSyncAction
 		if (salt?.length) ev.emit('creds.update', { nctSalt: salt })
+	} else if (action?.sharedDeviceSecretAction || action?.hatchCvmSecretAction || action?.wasaRootSecretAction) {
+		// Internal device/account secrets must never be emitted in plain form or dumped as unprocessable.
 	} else {
-		logger?.debug({ syncAction, id }, 'unprocessable update')
+		logger?.debug({ syncAction: loggableSyncAction, id }, 'unprocessable update')
 	}
 
 	function getChatUpdateConditional(

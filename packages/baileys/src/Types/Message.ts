@@ -831,7 +831,7 @@ export type MessageRelayOptions = MinimalRelayOptions & {
 	}
 	/** More attributes for the message's stanza. */
 	additionalAttributes?: { [_: string]: string }
-	/** More nodes to add to the message's stanza. */
+	/** More nodes to add to the message's stanza. Buttons and lists get their `biz` node by themselves, unless you put one here. */
 	additionalNodes?: BinaryNode[]
 	/** Use the cached device lists of the recipients. `false` asks WhatsApp for them. Defaults to `true`. */
 	useUserDevicesCache?: boolean

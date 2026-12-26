@@ -124,7 +124,47 @@ const button = { name: 'review_and_pay', buttonParamsJson: JSON.stringify(params
 const sameButton = { name: 'review_and_pay', params }
 ```
 
-Os botões tipados `single_select` e `send_location` continuam funcionando, mas o iPhone e o WhatsApp Web não os mostram. Prefira [Listas](#listas) para um menu e `requestLocation` para pedir a localização.
+O botão tipado `single_select` abre uma lista. O iPhone e o Android o mostram em dois casos:
+
+- todos os botões da mensagem são `single_select`, com ou sem `bottomSheet`;
+- a mensagem tem um `quick_reply` e um `single_select`, um `body`, e nenhum `bottomSheet`, mídia, oferta ou subtítulo. O Baileys a envia como `buttonsMessage`.
+
+Em qualquer outra mistura com quick replies, o Baileys transforma as respostas em linhas de mais uma lista. A resposta traz o mesmo ID. Essa lista recebe o texto da resposta, ou `Menu` quando há mais de uma; defina `repliesTitle` em `nativeFlow` para dar um nome a ela. Uma lista ao lado de um botão de link, de cópia ou de ligação é recusada com um erro, porque o iPhone oculta a mensagem: envie duas. O Android oculta uma lista enviada com `viewOnce`. O WhatsApp Web não mostra nenhuma delas; as [Listas](#listas) aparecem em todos.
+
+O botão tipado `send_location` pede a localização. Envie-o como único botão: o iPhone oculta uma mensagem que tenha outro ao lado dele. `requestLocation` é a alternativa sem um botão seu.
+
+O botão tipado `flow` abre um WhatsApp Flow e é enviado como `galaxy_message`. O Flow precisa pertencer à empresa que envia a mensagem; de uma conta normal o botão aparece, mas o formulário não abre.
+
+```typescript
+const form = { type: 'flow', text: 'Book', flowId: '1234567890', screen: 'START', icon: 'document' }
+```
+
+Os botões tipados aceitam um `icon`: `default`, `document`, `promotion` ou `review`. O Android o lê em todos os botões, o iPhone só em `flow`.
+
+### Bottom sheet
+
+`bottomSheet` coloca os botões em um painel que abre a partir de um botão da mensagem.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'What do you need?',
+		nativeFlow: {
+			bottomSheet: { buttonText: 'Open the menu', title: 'Commands', outside: 1, dividers: [2] },
+			buttons: [
+				{ type: 'quick_reply', id: '.info', text: 'Info' },
+				{ type: 'quick_reply', id: '.ping', text: 'Ping' },
+				{ type: 'cta_url', text: 'Source code', url: 'https://github.com/invulnerabile/baileys' }
+			]
+		}
+	}
+})
+```
+
+- `outside` é quantos botões, a partir do primeiro, também ficam na mensagem. O painel precisa de pelo menos mais 2: sem eles o Android mostra todos os botões e nenhum painel. O padrão é 0. Isso foi lido no código do WhatsApp para Android; como o iPhone o desenha não foi verificado.
+- `dividers` são os índices, a partir de 0, dos botões que começam um novo grupo.
+
+Uma mensagem pode ter até 20 botões, em um painel ou não. O iPhone oculta uma com mais, então o Baileys a recusa. O Baileys também recusa uma chave desconhecida, e um botão ou uma linha sem texto ou ID.
 
 ## Carrosséis
 
@@ -209,7 +249,9 @@ Os toques nesses botões chegam como `templateButtonReplyMessage`, como qualquer
 O Baileys ainda envia estes tipos, mas alguns ou todos os aplicativos não os mostram quando vêm de um dispositivo conectado:
 
 - **`template` (`templateMessage`)**: o WhatsApp só mostra templates que o servidor marca com um nó `<hsm>`, adicionado para remetentes da API oficial do WhatsApp Business. Prefira `interactive` ou `replyButtons`.
-- **Botões `single_select` e `send_location`**: o WhatsApp Web pede para abrir o celular, e o iPhone os oculta. Prefira `list` para menus e `requestLocation` para uma localização.
+- **Botões `single_select`**: o WhatsApp Web pede para abrir o celular, e o iPhone só os mostra ao lado de outras listas ou de um `quick_reply`. `list` aparece em todos.
+- **Botões `send_location`**: o WhatsApp Web pede para abrir o celular. O iPhone mostra um só quando é o único botão.
+- **Botões `cta_reminder`**: o iPhone nunca os mostra, e o Android os mostra sem texto. Envie um evento com `reminderOffsetSec`.
 
 Conteúdo `buttonsMessage` cru é recusado com erro 400, como na 7.2.4, e as funções obsoletas `buildButtonsMessage` e `buildReplyButtons` sempre lançam erro. Use `replyButtons` ou `interactive`.
 
@@ -307,19 +349,25 @@ O WhatsApp Desktop para Windows roda o WhatsApp Web e tem o mesmo comportamento.
 | Mistura de respostas rápidas e botões CTA | Não aparece | Aparece | Aparece | Aparece | Aparece |
 | Flows `cta_catalog`, `catalog_message`, pedido, pagamento, reserva, cadastro, formulário e `galaxy_message` | Aparece quando os parâmetros batem e o flow está ativado | Depende dos parâmetros e flags do flow | Depende dos parâmetros e flags do flow | Depende dos parâmetros e flags do flow | Depende dos parâmetros e flags do flow |
 | `template` | Não aparece | Não aparece | Não aparece | Não aparece | Não aparece |
-| `single_select` | Pede para abrir o celular | Não verificado | Não verificado | Oculto | Não verificado |
-| `send_location` | Pede para abrir o celular | Oculto | Não verificado | Oculto | Não verificado |
+| Só botões `single_select`, com ou sem `bottomSheet` (testado em grupo) | Pede para abrir o celular | Aparece | Não verificado | Aparece | Não verificado |
+| Um `quick_reply` e um `single_select` (testado em grupo) | Não aparece | Aparece | Não verificado | Aparece | Não verificado |
+| Outras misturas de `single_select` e `quick_reply` | Enviada só com listas | Enviada só com listas | Enviada só com listas | Enviada só com listas | Enviada só com listas |
+| `single_select` com qualquer outro botão | Rejeitado (400) | Rejeitado (400) | Rejeitado (400) | Rejeitado (400) | Rejeitado (400) |
+| `send_location`, sozinho | Pede para abrir o celular | Não verificado | Não verificado | Aparece | Não verificado |
 | `buttonsMessage` cru | Recusado (400) | Recusado (400) | Recusado (400) | Recusado (400) | Recusado (400) |
 | Respostas (todos os tipos) | Aparece | Aparece | Aparece | Aparece | Aparece |
 
 ## Detalhes do protocolo
 
-`sendMessage` adiciona o nó `<biz>` que o WhatsApp espera junto dessas mensagens e decide qual é num lugar só, `getBizNodeForMessage`. Sem ele, o WhatsApp Web descarta listas e ignora botões de native flow:
+`sendMessage` e `relayMessage` adicionam o nó `<biz>` que o WhatsApp espera junto dessas mensagens e decidem qual é num lugar só, `getBizNodeForMessage`. Sem ele, o WhatsApp Web descarta listas e ignora botões de native flow:
 
 - native flow, carrossel e `replyButtons`: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="mixed"/></interactive></biz>`
+- só botões `single_select`, ou um `quick_reply` e um `single_select`: o mesmo nó com `name="menu_options"`
+- só `send_location`: o mesmo nó com `name="location_request_message"`
+- só `address_message`, `call_permission_request`, `request_contact_info`, `catalog_message`, `cta_catalog` ou `mpm`: o mesmo nó com o nome do botão
 - lista: `<biz><list type="product_list" v="2"/></biz>`, também para listas de seleção única. O servidor não entrega uma lista enviada com `type="single_select"` (e devolve erro 405 em contas Business).
 
-O nome em `<native_flow>` numa `interactiveMessage` é sempre `mixed`. O WhatsApp Web aceita `mixed` para qualquer conjunto de botões e continua conferindo cada flow a partir dos próprios botões, e o servidor aceita `mixed` tanto para contas normais quanto para contas Business. O nó `<native_flow>` também leva `v="9"`, sem o qual os destinatários aceitam a mensagem e não mostram os botões.
+O nome em `<native_flow>` é `menu_options` para listas, porque o iPhone oculta uma lista enviada como `mixed`, o nome do flow para os botões que os celulares recusam dentro de `mixed`, e `mixed` para qualquer outra `interactiveMessage`. O WhatsApp Web aceita `mixed` para qualquer conjunto de botões e continua conferindo cada flow a partir dos próprios botões, e o servidor aceita `mixed` tanto para contas normais quanto para contas Business. O nó `<native_flow>` também leva `v="9"`, sem o qual os destinatários aceitam a mensagem e não mostram os botões.
 
 No modo padrão `'auto'`, envios 1:1 e reenvios de retry 1:1 executam `patchInteractiveMessageForDevice` por dispositivo sob a mesma stanza `<native_flow v="9" name="mixed"/>`: celulares principais (`device === 0`) recebem um `cta_copy` só de texto como botão de oferta (`limited_time_offer`, ou envolvido em `documentWithCaptionMessage` quando há mídia no cabeçalho), enquanto dispositivos conectados (`device > 0`, como o WhatsApp Web, que não renderiza botões de oferta nativamente nas conversas) recebem a `interactiveMessage` sem envelope com um botão `cta_copy` ou `cta_url` nativo. Sempre que a cópia de dispositivo conectado leva um botão `cta_copy`, o Baileys remove `limited_time_offer` de `messageParamsJson` (preservando quaisquer outras chaves) para não misturar cartão de oferta com `cta_copy`; ofertas só com link e ofertas combinadas com `quick_reply` mantêm o cartão de oferta e usam `cta_url` ou fallback no texto do corpo para não perder o código nem a URL. Quando `copyCode` e `url` são definidos juntos em `limitedTimeOffer`, `url` é ignorado (celulares e dispositivos conectados priorizam `copyCode`). Hooks `patchMessageBeforeSending` personalizados que retornam um array por destinatário substituem esse ajuste automático.
 
@@ -327,15 +375,14 @@ O Baileys nunca adiciona os atributos de hospedagem (`actual_actors`, `host_stor
 
 Respostas de native flow levam `native_flow_name` no nó `<enc>`. O Baileys define `messageVersion: 1` nas mensagens de native flow e de carrossel, porque o WhatsApp Web não mostra nada sem isso.
 
-Se você monta o proto por conta própria e envia com `relayMessage`, adicione o nó com `getBizNodeForMessage`:
+Se você monta o proto por conta própria, `relayMessage` também adiciona o nó. Para enviar outro, coloque-o em `additionalNodes`: um nó `biz` passado ali é mantido como está.
 
 ```typescript
 import { getBizNodeForMessage } from 'baileys'
 
-const bizNode = getBizNodeForMessage(content)
-await sock.relayMessage(jid, content, {
-	additionalNodes: bizNode ? [bizNode] : []
-})
+await sock.relayMessage(jid, content, {})
+// the same message, with the node written by hand
+await sock.relayMessage(jid, content, { additionalNodes: [getBizNodeForMessage(content)!] })
 ```
 
 ### Nomes de native flow
@@ -367,7 +414,7 @@ Estes são os nomes de botão que o WhatsApp Web converte em um flow, com o flow
 
 O WhatsApp Web não converte outros nomes em flow:
 
-- `single_select` e `send_location` não têm mapeamento no WhatsApp Web (pede para abrir o celular) e não aparecem no iPhone.
+- `single_select` e `send_location` não têm mapeamento no WhatsApp Web (pede para abrir o celular).
 - `address_message` é um flow real: o WhatsApp Web lê uma resposta `address_message`, mas não converte o botão em um flow e pede para abrir o celular.
 - `cta_reminder` e `cta_cancel_reminder` não aparecem no cliente WhatsApp Web; o WhatsApp Web pede para abrir o celular.
 - `menu_options` e `a2ui_reply_action` são nomes de flow que o WhatsApp Web conhece, mas nenhum botão é convertido neles e o WhatsApp Web nunca os mostra.

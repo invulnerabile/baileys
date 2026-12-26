@@ -21,6 +21,43 @@ import {
 } from '@invulnerabile/baileys'
 import type { DeviceKeyPolicy, HostCallKeys, HostDeviceKey, RelayDialer, VoipHost } from './host.js'
 
+/** Most users in a group call, us included (WhatsApp's `group_call_max_participants`). */
+const MAX_GROUP_CALL_USERS = 32
+
+/** Fits a call roster to the engine, which drops one with more users, or a higher limit, than it knows. */
+const fitRoster = (node: BinaryNode): BinaryNode => {
+	const attrs =
+		Number(node.attrs['connected-limit']) > MAX_GROUP_CALL_USERS
+			? { ...node.attrs, 'connected-limit': String(MAX_GROUP_CALL_USERS) }
+			: node.attrs
+	if (!Array.isArray(node.content)) return { ...node, attrs }
+
+	const users = node.content.filter(({ tag }) => tag === 'user')
+	if (users.length <= MAX_GROUP_CALL_USERS) return { ...node, attrs }
+
+	// Who is in the call comes first: the others are only invited or have left.
+	const isConnected = (user: BinaryNode) => user.attrs.state === 'connected'
+	const kept = new Set(
+		[...users.filter(isConnected), ...users.filter(user => !isConnected(user))].slice(0, MAX_GROUP_CALL_USERS)
+	)
+	return { ...node, attrs, content: node.content.filter(child => child.tag !== 'user' || kept.has(child)) }
+}
+
+/**
+ * Rewrites the parts of a call stanza that make the engine refuse it whole: a long roster, and a relay
+ * endpoint without `auth_token_id`, which the server omits when it grants no auth tokens.
+ */
+const fitCallNode = (node: BinaryNode): BinaryNode => {
+	if (node.tag === 'te2' && node.attrs.auth_token_id === undefined) {
+		return { ...node, attrs: { ...node.attrs, auth_token_id: '0' } }
+	}
+
+	const fitted = node.tag === 'group_info' ? fitRoster(node) : node
+	return Array.isArray(fitted.content) ? { ...fitted, content: fitted.content.map(fitCallNode) } : fitted
+}
+
+const encodeCallNode = (node: BinaryNode) => encodeBinaryNode(fitCallNode(node))
+
 export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost {
 	const { authState, signalRepository, ws } = sock
 	const { lidMapping } = signalRepository
@@ -41,6 +78,16 @@ export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost
 		]
 	}
 
+	const encryptCallKey = async (jid: string, data: Uint8Array) => {
+		try {
+			return await signalRepository.encryptMessage({ jid, data })
+		} catch {
+			// A stale session would end a group call for everyone, so build a new one and try once more.
+			await sock.assertSessions([jid], true)
+			return signalRepository.encryptMessage({ jid, data })
+		}
+	}
+
 	const encryptForDevices = async (
 		devices: string[],
 		plaintext: Uint8Array,
@@ -58,7 +105,7 @@ export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost
 		// The Rust caller already wraps and pads the call key before handing us the plaintext.
 		for (const jid of ringDevices) {
 			try {
-				const { type, ciphertext } = await signalRepository.encryptMessage({ jid, data: plaintext })
+				const { type, ciphertext } = await encryptCallKey(jid, plaintext)
 				if (type === 'pkmsg') {
 					requiresIdentity = true
 					// A pkmsg is only accepted together with our device identity.
@@ -153,7 +200,18 @@ export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost
 
 		async groupParticipants(group) {
 			const { participants } = await sock.groupMetadata(group)
-			return [...new Set(participants.map(({ id }) => jidNormalizedUser(id)))]
+			const members = [...new Set(participants.map(({ id }) => jidNormalizedUser(id)))]
+			const { lid, id } = authState.creds.me ?? {}
+			const own = [lid, id].map(jid => jid && jidNormalizedUser(jid))
+			const others = members.filter(jid => !own.includes(jid))
+
+			// The engine refuses the whole call when one member has no device, or when there are too many.
+			const users = new Set((await userDevices(others)).map(jid => jidDecode(jid)?.user))
+			const reachable = others.filter(jid => users.has(jidDecode(jid)?.user))
+			return [
+				...members.filter(jid => own.includes(jid)),
+				...(reachable.length ? reachable : others).slice(0, MAX_GROUP_CALL_USERS - 1)
+			]
 		},
 
 		encryptForDevices,
@@ -181,7 +239,7 @@ export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost
 					if (node.tag !== 'ack' && node.tag !== 'receipt' && node.tag !== 'iq') return
 
 					try {
-						const encoded = encodeBinaryNode(node)
+						const encoded = encodeCallNode(node)
 						cleanup()
 						resolve(encoded)
 					} catch (err) {
@@ -243,7 +301,7 @@ export function tapCallStanzas(
 	if (hookable.setCallStanzaHandler) {
 		const handler: CallStanzaHook = async node => {
 			try {
-				return { ack: (await onNode(encodeBinaryNode(node))) === 'handled' ? 'handled' : 'baileys' }
+				return { ack: (await onNode(encodeCallNode(node))) === 'handled' ? 'handled' : 'baileys' }
 			} catch (err) {
 				report(err)
 				return { ack: 'baileys' }
@@ -260,7 +318,7 @@ export function tapCallStanzas(
 
 	const listener = (node: BinaryNode) => {
 		try {
-			const result = onNode(encodeBinaryNode(node))
+			const result = onNode(encodeCallNode(node))
 			if (result instanceof Promise) result.catch(report)
 		} catch (err) {
 			report(err)

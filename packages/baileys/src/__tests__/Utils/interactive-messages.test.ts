@@ -1,9 +1,16 @@
 import { jest } from '@jest/globals'
 import P from 'pino'
 import { proto } from '../../../WAProto/index.js'
-import type { AnyMessageContent, MessageContentGenerationOptions, WAMessage } from '../../Types'
+import type {
+	AnyMessageContent,
+	MessageContentGenerationOptions,
+	NativeFlowButton,
+	NativeFlowOptions,
+	WAMessage
+} from '../../Types'
 import {
 	buildButtonsMessage,
+	buildNativeFlowButton,
 	buildReplyButtons,
 	buildTemplateMessage,
 	getBizNodeForMessage,
@@ -78,31 +85,23 @@ describe('interactive message generation', () => {
 		expect(params(buttons[2]!.buttonParamsJson)).toEqual({ display_text: 'Copy', copy_code: 'SAVE10' })
 	})
 
-	it('builds single_select and raw native flow buttons', async () => {
-		const msg = await generate({
-			interactive: {
-				body: 'Menu',
-				nativeFlow: {
-					buttons: [
-						{
-							type: 'single_select',
-							title: 'Open menu',
-							sections: [{ title: 'Drinks', highlightLabel: 'New', rows: [{ id: 'tea', title: 'Tea' }] }]
-						},
-						{ name: 'review_and_pay', params: { currency: 'BRL' } }
-					]
-				}
-			}
+	it('builds single_select and raw native flow buttons', () => {
+		const list = buildNativeFlowButton({
+			type: 'single_select',
+			title: 'Open menu',
+			sections: [{ title: 'Drinks', highlightLabel: 'New', rows: [{ id: 'tea', title: 'Tea' }] }]
 		})
-
-		const buttons = msg.interactiveMessage!.nativeFlowMessage!.buttons!
-		expect(params(buttons[0]!.buttonParamsJson)).toEqual({
+		expect(list.name).toBe('single_select')
+		expect(params(list.buttonParamsJson)).toEqual({
 			title: 'Open menu',
 			sections: [
 				{ title: 'Drinks', highlight_label: 'New', rows: [{ header: '', title: 'Tea', description: '', id: 'tea' }] }
 			]
 		})
-		expect(buttons[1]).toEqual({ name: 'review_and_pay', buttonParamsJson: '{"currency":"BRL"}' })
+		expect(buildNativeFlowButton({ name: 'review_and_pay', params: { currency: 'BRL' } })).toEqual({
+			name: 'review_and_pay',
+			buttonParamsJson: '{"currency":"BRL"}'
+		})
 	})
 
 	it('builds a send_location button', async () => {
@@ -112,6 +111,80 @@ describe('interactive message generation', () => {
 		expect(msg.interactiveMessage!.nativeFlowMessage!.buttons).toEqual([
 			{ name: 'send_location', buttonParamsJson: '{"display_text":"Share"}' }
 		])
+	})
+
+	it('adds the icon to the params, with has_multiple_buttons for default', async () => {
+		const msg = await generate({
+			interactive: {
+				body: 'Pick',
+				nativeFlow: {
+					buttons: [
+						{ type: 'quick_reply', id: 'a', text: 'A', icon: 'review' },
+						{ type: 'quick_reply', id: 'b', text: 'B', icon: 'default' },
+						{ type: 'quick_reply', id: 'c', text: 'C' }
+					]
+				}
+			}
+		})
+		const buttons = msg.interactiveMessage!.nativeFlowMessage!.buttons!
+		expect(params(buttons[0]!.buttonParamsJson)).toEqual({ display_text: 'A', id: 'a', icon: 'review' })
+		expect(params(buttons[1]!.buttonParamsJson)).toEqual({
+			display_text: 'B',
+			id: 'b',
+			icon: 'default',
+			has_multiple_buttons: true
+		})
+		expect(params(buttons[2]!.buttonParamsJson)).toEqual({ display_text: 'C', id: 'c' })
+	})
+
+	it('builds a flow button with the params phones need', () => {
+		const button = buildNativeFlowButton({
+			type: 'flow',
+			text: 'Book',
+			flowId: '123',
+			flowToken: 'token',
+			screen: 'START',
+			data: { name: 'Ada' },
+			icon: 'document'
+		})
+		expect(button.name).toBe('galaxy_message')
+		expect(params(button.buttonParamsJson)).toEqual({
+			flow_message_version: '3',
+			flow_token: 'token',
+			flow_id: '123',
+			flow_cta: 'Book',
+			flow_action: 'navigate',
+			flow_action_payload: { screen: 'START', data: { name: 'Ada' } },
+			has_cta_icon: true,
+			icon: 'document'
+		})
+		expect(
+			params(buildNativeFlowButton({ type: 'flow', text: 'Book', flowId: '1' }).buttonParamsJson).flow_token
+		).toBeTruthy()
+	})
+
+	it('rejects a flow button phones could not open', () => {
+		const flow = { type: 'flow', text: 'Book', flowId: '1' } as const
+		expect(() => buildNativeFlowButton({ ...flow, flowId: '' })).toThrow('flowId')
+		expect(() => buildNativeFlowButton({ ...flow, data: { a: 1 } })).toThrow('screen')
+		expect(() => buildNativeFlowButton({ ...flow, action: 'data_exchange', screen: 'START' })).toThrow('navigate')
+	})
+
+	it('warns about reminders and about buttons that must travel alone', async () => {
+		const warn = jest.fn()
+		const send = (...names: string[]) =>
+			generateWAMessageContent(
+				{ interactive: { body: 'x', nativeFlow: { buttons: names.map(name => ({ name })) } } },
+				{ ...options, logger: { ...logger, warn } as unknown as typeof logger }
+			)
+		await send('send_location')
+		await send('quick_reply', 'quick_reply')
+		expect(warn).not.toHaveBeenCalled()
+		await send('send_location', 'quick_reply')
+		expect(warn.mock.calls.map(call => call[1])).toContainEqual(expect.stringContaining('send it alone'))
+		warn.mockClear()
+		await send('cta_reminder')
+		expect(warn.mock.calls.map(call => call[1])).toContainEqual(expect.stringContaining('reminderOffsetSec'))
 	})
 
 	it('uploads header media and marks hasMediaAttachment', async () => {
@@ -792,19 +865,305 @@ describe('media in an interactive header', () => {
 	})
 })
 
+describe('lists next to other buttons', () => {
+	const ping: NativeFlowButton = { type: 'quick_reply', id: 'ping', text: 'Ping' }
+	const site: NativeFlowButton = { type: 'cta_url', text: 'Site', url: 'https://example.com' }
+	const list: NativeFlowButton = {
+		type: 'single_select',
+		title: 'Open',
+		sections: [{ title: 'Commands', rows: [{ id: 'menu', title: 'Menu' }] }]
+	}
+	const sections = [{ title: 'Commands', rows: [{ header: '', title: 'Menu', description: '', id: 'menu' }] }]
+	const bottomSheet = { buttonText: 'Open', title: 'Lists' }
+
+	const build = async (interactive: Extract<AnyMessageContent, { interactive: unknown }>['interactive']) => {
+		const warn = jest.fn()
+		const msg = await generateWAMessageContent(
+			{ interactive },
+			{ ...options, logger: { ...logger, warn } as unknown as typeof logger }
+		)
+		return { msg, warn }
+	}
+
+	it.each<[string, NativeFlowButton[], number[]]>([
+		['the reply button first', [ping, list], [1, 2]],
+		['the list first', [list, ping], [2, 1]]
+	])('sends one reply button and one list as a buttons message, %s', async (_, buttons, types) => {
+		const { msg, warn } = await build({
+			header: { title: 'Bot' },
+			body: 'Pick',
+			footer: 'f',
+			nativeFlow: { buttons }
+		})
+		expect(msg.interactiveMessage).toBeFalsy()
+		expect(msg.buttonsMessage).toMatchObject({ contentText: 'Pick', footerText: 'f', text: 'Bot', headerType: 2 })
+		const sent = msg.buttonsMessage!.buttons!
+		expect(sent.map(button => button.type)).toEqual(types)
+		expect(sent.find(button => button.type === 1)).toEqual({
+			buttonId: 'ping',
+			buttonText: { displayText: 'Ping' },
+			type: 1
+		})
+		const listButton = sent.find(button => button.type === 2)!
+		expect(listButton.buttonText?.displayText).toBe('Open')
+		expect(listButton.nativeFlowInfo?.name).toBe('single_select')
+		expect(params(listButton.nativeFlowInfo?.paramsJson)).toEqual({ title: 'Open', sections })
+		expect(warn).not.toHaveBeenCalled()
+	})
+
+	it('leaves the header empty when there is no title', async () => {
+		const { msg } = await build({ body: 'Pick', nativeFlow: { buttons: [ping, list] } })
+		expect(msg.buttonsMessage?.headerType).toBe(1)
+		expect(msg.buttonsMessage?.text).toBeFalsy()
+	})
+
+	it('keeps mentions and quotes on the buttons message', async () => {
+		const msg = await generate({
+			interactive: { body: 'Pick @1', nativeFlow: { buttons: [ping, list] } },
+			mentions: ['1@s.whatsapp.net']
+		} as AnyMessageContent)
+		expect(msg.buttonsMessage?.contextInfo?.mentionedJid).toEqual(['1@s.whatsapp.net'])
+	})
+
+	it.each<[string, NativeFlowButton[], NativeFlowOptions['bottomSheet']]>([
+		['one list', [list], undefined],
+		['two lists', [list, list], undefined],
+		['a sheet of lists', [list, list], bottomSheet]
+	])('keeps %s as a native flow, without warnings', async (_, buttons, sheet) => {
+		const { msg, warn } = await build({ body: 'Pick', nativeFlow: { buttons, bottomSheet: sheet } })
+		expect(msg.interactiveMessage?.nativeFlowMessage?.buttons).toHaveLength(buttons.length)
+		expect(warn).not.toHaveBeenCalled()
+	})
+
+	const rowsOf = (msg: proto.IMessage) =>
+		(msg.interactiveMessage?.nativeFlowMessage?.buttons ?? []).map(button => {
+			const { title, sections } = params(button.buttonParamsJson) as {
+				title: string
+				sections: { rows: { id: string; title: string }[] }[]
+			}
+			return [title, ...sections.flatMap(section => section.rows.map(row => `${row.id}:${row.title}`))]
+		})
+	const help: NativeFlowButton = { type: 'quick_reply', id: 'help', text: 'Help' }
+
+	it.each<[string, NativeFlowOptions, string[][]]>([
+		[
+			'two reply buttons and a list',
+			{ buttons: [ping, help, list] },
+			[
+				['Menu', 'ping:Ping', 'help:Help'],
+				['Open', 'menu:Menu']
+			]
+		],
+		[
+			'a reply button after two lists',
+			{ buttons: [list, list, ping] },
+			[
+				['Open', 'menu:Menu'],
+				['Open', 'menu:Menu'],
+				['Ping', 'ping:Ping']
+			]
+		],
+		[
+			'a raw reply button and a list in a sheet',
+			{ buttons: [{ name: 'quick_reply', params: { id: 'ping', display_text: 'Ping' } }, list], bottomSheet },
+			[
+				['Ping', 'ping:Ping'],
+				['Open', 'menu:Menu']
+			]
+		],
+		[
+			'reply buttons with their own title',
+			{ buttons: [list, ping, list, help], repliesTitle: 'More' },
+			[
+				['Open', 'menu:Menu'],
+				['More', 'ping:Ping', 'help:Help'],
+				['Open', 'menu:Menu']
+			]
+		]
+	])('sends %s as lists only, which iPhone shows', async (_, nativeFlow, expected) => {
+		const { msg, warn } = await build({ body: 'Pick', nativeFlow })
+		expect(msg.buttonsMessage).toBeFalsy()
+		expect(getNativeFlowName(msg)).toBe('menu_options')
+		expect(rowsOf(msg)).toEqual(expected)
+		expect(warn).not.toHaveBeenCalled()
+	})
+
+	it('moves the dividers and the buttons outside the sheet along with the reply buttons', async () => {
+		const { msg } = await build({
+			body: 'Pick',
+			nativeFlow: {
+				buttons: [ping, help, list, list, list],
+				bottomSheet: { ...bottomSheet, outside: 2, dividers: [2, 4] }
+			}
+		})
+		expect(rowsOf(msg).map(([title]) => title)).toEqual(['Menu', 'Open', 'Open', 'Open'])
+		expect(params(msg.interactiveMessage?.nativeFlowMessage?.messageParamsJson).bottom_sheet).toMatchObject({
+			in_thread_buttons_limit: 2,
+			divider_indices: [1, 3]
+		})
+	})
+
+	it('sends lists when a buttons message cannot carry the rest', async () => {
+		for (const interactive of [
+			{ header: { document: Buffer.from('x'), mimetype: 'a/b' }, body: 'Pick', nativeFlow: { buttons: [ping, list] } },
+			{ body: 'Pick', nativeFlow: { buttons: [ping, list], limitedTimeOffer: { text: 'x' } } },
+			{ body: 'Pick', nativeFlow: { buttons: [ping, list], hosted: true } },
+			{ nativeFlow: { buttons: [ping, list] } }
+		]) {
+			const { msg, warn } = await build(interactive as never)
+			expect(msg.buttonsMessage).toBeFalsy()
+			expect(getNativeFlowName(msg)).toBe('menu_options')
+			expect(warn).not.toHaveBeenCalled()
+		}
+	})
+
+	it.each<[string, NativeFlowButton[]]>([
+		['a link', [site, list]],
+		['a link and a reply button', [ping, site, list]],
+		['a raw copy button', [list, { name: 'cta_copy', params: { display_text: 'Copy', copy_code: 'x' } }]]
+	])('refuses a list next to %s, which iPhone hides', async (_, buttons) => {
+		await expect(build({ body: 'Pick', nativeFlow: { buttons } })).rejects.toThrow(
+			/iPhone hides .* single_select .* cta_(url|copy)/
+		)
+	})
+})
+
+describe('bottom sheet', () => {
+	const buttons = Array.from(
+		{ length: 5 },
+		(_, i): NativeFlowButton => ({
+			type: 'quick_reply',
+			id: `${i}`,
+			text: `Button ${i}`
+		})
+	)
+	const sheetOf = async (bottomSheet: NativeFlowOptions['bottomSheet'], count = 5) => {
+		const msg = await generate({
+			interactive: { body: 'x', nativeFlow: { buttons: buttons.slice(0, count), bottomSheet } }
+		})
+		return params(msg.interactiveMessage?.nativeFlowMessage?.messageParamsJson).bottom_sheet
+	}
+
+	const sheet = { buttonText: 'Open', title: 'Commands' }
+
+	it.each([
+		[0, 1],
+		[1, 2],
+		[3, 4]
+	])('leaves %i buttons outside with a limit of %i, which counts the button of the sheet', async (outside, limit) => {
+		expect(await sheetOf({ ...sheet, outside, dividers: [2] })).toEqual({
+			in_thread_buttons_limit: limit,
+			divider_indices: [2],
+			list_title: 'Commands',
+			button_title: 'Open'
+		})
+	})
+
+	it('keeps inlineButtons as the raw limit', async () => {
+		expect(await sheetOf(sheet)).toMatchObject({ in_thread_buttons_limit: 1 })
+		expect(await sheetOf({ ...sheet, inlineButtons: 2 })).toMatchObject({ in_thread_buttons_limit: 2 })
+	})
+
+	it('allows a sheet with a single button', async () => {
+		expect(await sheetOf(sheet, 1)).toMatchObject({ in_thread_buttons_limit: 1 })
+	})
+
+	it.each([
+		['both outside and inlineButtons', { ...sheet, outside: 1, inlineButtons: 2 }, /not both/],
+		['a negative number of buttons outside', { ...sheet, outside: -1 }, /outside/],
+		['a fraction of a button outside', { ...sheet, outside: 1.5 }, /outside/],
+		['too few buttons left for the sheet', { ...sheet, outside: 4 }, /at least 2/],
+		['a divider past the last button', { ...sheet, dividers: [5] }, /dividers/],
+		['no button text', { ...sheet, buttonText: '' }, /buttonText/]
+	])('refuses %s', async (_, bottomSheet, message) => {
+		await expect(sheetOf(bottomSheet)).rejects.toThrow(message)
+	})
+})
+
+describe('mistakes in an interactive message', () => {
+	const send = (interactive: unknown) => generate({ interactive } as AnyMessageContent)
+	const withButton = (button: unknown) => send({ body: 'x', nativeFlow: { buttons: [button] } })
+	const reply = { type: 'quick_reply', id: 'a', text: 'A' }
+	const listOf = (row: unknown, section = {}) => ({
+		type: 'single_select',
+		title: 'Open',
+		sections: [{ rows: [row], ...section }]
+	})
+
+	it('refuses more than 20 buttons, which iPhone hides', async () => {
+		const many = (length: number) => ({ body: 'x', nativeFlow: { buttons: Array.from({ length }, () => reply) } })
+		await expect(send(many(20))).resolves.toBeTruthy()
+		await expect(send(many(21))).rejects.toThrow(/21 buttons.*20/)
+	})
+
+	it('counts the buttons after the replies became a list', async () => {
+		const buttons = [...Array.from({ length: 20 }, () => reply), listOf({ id: 'r', title: 'R' })]
+		await expect(send({ body: 'x', nativeFlow: { buttons } })).resolves.toBeTruthy()
+	})
+
+	it.each([
+		['a reply button without text', { type: 'quick_reply', id: 'a', text: '' }, /quick_reply .*text/],
+		['a reply button without id', { type: 'quick_reply', text: 'A' }, /quick_reply .*id/],
+		['a link without url', { type: 'cta_url', text: 'A' }, /cta_url .*url/],
+		['a call without number', { type: 'cta_call', text: 'A' }, /cta_call .*phoneNumber/],
+		['a copy button without code', { type: 'cta_copy', text: 'A' }, /cta_copy .*code/],
+		['a list without title', { ...listOf({ id: 'r', title: 'R' }), title: undefined }, /single_select .*title/],
+		['a row without id', listOf({ title: 'R' }), /row .*id/],
+		['a row without title', listOf({ id: 'r' }), /row .*title/]
+	])('refuses %s', async (_, button, message) => {
+		await expect(withButton(button)).rejects.toThrow(message)
+	})
+
+	it.each([
+		['the message', { body: 'x', foter: 'y', nativeFlow: { buttons: [reply] } }, 'foter'],
+		['the header', { header: { titel: 'y' }, nativeFlow: { buttons: [reply] } }, 'titel'],
+		['nativeFlow', { nativeFlow: { buttons: [reply], sheet: {} } }, 'sheet'],
+		[
+			'the sheet',
+			{ nativeFlow: { buttons: [reply], bottomSheet: { buttonText: 'a', title: 'b', listTitle: 'c' } } },
+			'listTitle'
+		],
+		['a button', { nativeFlow: { buttons: [{ ...reply, label: 'x' }] } }, 'label'],
+		[
+			'a section',
+			{ nativeFlow: { buttons: [listOf({ id: 'r', title: 'R' }, { highlight_label: 'x' })] } },
+			'highlight_label'
+		],
+		['a row', { nativeFlow: { buttons: [listOf({ id: 'r', title: 'R', desc: 'x' })] } }, 'desc']
+	])('names an unknown key of %s', async (_, interactive, key) => {
+		await expect(send(interactive)).rejects.toThrow(new RegExp(`"${key}".*(use|valid)`))
+	})
+
+	it('finds the mistake before it uploads the header', async () => {
+		const upload = jest.fn(options.upload)
+		const interactive = {
+			header: { document: Buffer.from('x'), mimetype: 'a/b' },
+			nativeFlow: { buttons: [{ ...reply, id: '' }] }
+		} as Extract<AnyMessageContent, { interactive: unknown }>['interactive']
+		await expect(generateWAMessageContent({ interactive }, { ...options, upload })).rejects.toThrow(/id/)
+		expect(upload).not.toHaveBeenCalled()
+	})
+
+	it('ignores unknown keys set to undefined', async () => {
+		await expect(withButton({ ...reply, label: undefined })).resolves.toBeTruthy()
+	})
+})
+
 describe('getNativeFlowName', () => {
 	const withButtons = (...names: string[]): proto.IMessage => ({
 		interactiveMessage: { nativeFlowMessage: { buttons: names.map(name => ({ name })), messageVersion: 1 } }
 	})
 
-	it('uses mixed for every interactive message, whatever its buttons', () => {
+	it('uses mixed for an interactive message, unless it has only lists', () => {
 		for (const names of [
 			['quick_reply'],
 			['cta_url', 'cta_call'],
 			['review_and_pay'],
 			['cta_url', 'quick_reply'],
-			['single_select'],
-			['constructor']
+			['quick_reply', 'single_select'],
+			['menu_options'],
+			['constructor'],
+			[]
 		]) {
 			expect(getNativeFlowName(withButtons(...names))).toBe('mixed')
 		}
@@ -812,6 +1171,27 @@ describe('getNativeFlowName', () => {
 		expect(getNativeFlowName({ interactiveMessage: { body: { text: 'x' }, carouselMessage: { cards: [] } } })).toBe(
 			'mixed'
 		)
+	})
+
+	it('uses menu_options when every button is a list, the only name iPhone accepts for one', () => {
+		expect(getNativeFlowName(withButtons('single_select'))).toBe('menu_options')
+		expect(getNativeFlowName(withButtons('single_select', 'single_select'))).toBe('menu_options')
+	})
+
+	it('uses location_request_message for send_location alone, the only name iPhone accepts for it', () => {
+		expect(getNativeFlowName(withButtons('send_location'))).toBe('location_request_message')
+		expect(getNativeFlowName(withButtons('send_location', 'quick_reply'))).toBe('mixed')
+	})
+
+	it('uses the name of the button for the other flows phones refuse as mixed', () => {
+		for (const name of ['address_message', 'call_permission_request', 'request_contact_info', 'cta_catalog', 'mpm']) {
+			expect(getNativeFlowName(withButtons(name))).toBe(name)
+		}
+	})
+
+	it('uses menu_options for a reply button with a list', () => {
+		const list = { type: 2, nativeFlowInfo: { name: 'single_select', paramsJson: '{}' } }
+		expect(getNativeFlowName({ buttonsMessage: { buttons: [{ buttonId: 'a', type: 1 }, list] } })).toBe('menu_options')
 	})
 
 	it('returns undefined for other messages', () => {
@@ -851,7 +1231,7 @@ describe('getBizNodeForMessage', () => {
 		).toEqual({ tag: 'biz', attrs: {}, content: [{ tag: 'list', attrs: { type: 'product_list', v: '2' } }] })
 	})
 
-	it('returns no biz node for buttons messages, which Baileys never sends', () => {
+	it('returns no biz node for buttons messages without a list, which Baileys never sends', () => {
 		const buttons = { buttonsMessage: { buttons: [{ buttonId: 'a' }], headerType: 1 } }
 		expect(getBizNodeForMessage(buttons)).toBeUndefined()
 		expect(getBizNodeForMessage({ viewOnceMessage: { message: buttons } })).toBeUndefined()
