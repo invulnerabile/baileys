@@ -394,7 +394,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 					{
 						key: {
 							remoteJid: inviteMessage.groupJid,
-							id: generateMessageIDV2(sock.user?.id),
+							id: generateMessageIDV2(sock.user?.id, config.browser),
 							fromMe: false,
 							participant: key.remoteJid
 						},

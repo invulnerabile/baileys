@@ -3,7 +3,7 @@ import { randomBytes } from 'crypto'
 import P from 'pino'
 import { proto } from 'protococktail'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { AnyMessageContent, WAMessage, WAMessageKey } from '../../Types'
+import type { AnyMessageContent, WABrowserDescription, WAMessage, WAMessageKey } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 /** In-memory socket client: never connects, records every frame the socket sends */
@@ -38,6 +38,7 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
 const { initAuthCreds } = await import('../../Utils/auth-utils')
+const { Browsers } = await import('../../Utils/browser-utils')
 const { sha256 } = await import('../../Utils/crypto')
 const { unpadRandomMax16 } = await import('../../Utils/generics')
 const { decryptMessageAddon } = await import('../../Utils/message-addon')
@@ -74,6 +75,9 @@ type Options = {
 	/** resend the stored message, as a retry does */
 	relayAgain?: boolean
 	scheduledTimestamp?: Date
+	/** pass `null` to let the library make the ID */
+	messageId?: string | null
+	browser?: WABrowserDescription
 	/** runs while the send waits for the app's `getMessage` */
 	onGetMessage?: () => void
 }
@@ -87,6 +91,8 @@ const send = async ({
 	storedUnder = CONTACT,
 	relayAgain,
 	scheduledTimestamp,
+	messageId = 'MSG_1',
+	browser = DEFAULT_CONNECTION_CONFIG.browser,
 	onGetMessage
 }: Options) => {
 	const creds = initAuthCreds()
@@ -106,6 +112,7 @@ const send = async ({
 	const plaintexts: Uint8Array[] = []
 	const sock = makeWASocket({
 		...DEFAULT_CONNECTION_CONFIG,
+		browser,
 		logger: P({ level: 'silent' }),
 		markOnlineOnConnect: false,
 		getMessage: async key => {
@@ -151,14 +158,17 @@ const send = async ({
 	}
 
 	try {
-		const sent = (await sock.sendMessage(to, content, { messageId: 'MSG_1', scheduledTimestamp })) as WAMessage
+		const sent = (await sock.sendMessage(to, content, {
+			...(messageId ? { messageId } : {}),
+			scheduledTimestamp
+		})) as WAMessage
 		if (relayAgain) {
 			ws.sent = []
 			await sock.relayMessage(to, sent.message!, { messageId: 'MSG_1' })
 		}
 
 		const nodes = await Promise.all(ws.sent.map(decodeSentFrame))
-		const stanza = nodes.find(node => node.tag === 'message' && node.attrs.id === 'MSG_1')!
+		const stanza = nodes.find(node => node.tag === 'message' && node.attrs.id === (messageId ?? sent.key.id))!
 		expect(stanza).toBeDefined()
 		const message = proto.Message.decode(unpadRandomMax16(plaintexts.at(-1)!))
 		return { stanza, message, sent }
@@ -187,6 +197,17 @@ const withTarget = (message: proto.IMessage, from: string): proto.IMessage => {
 		? { pollUpdateMessage: { ...message.pollUpdateMessage, pollCreationMessageKey: target } }
 		: { encEventResponseMessage: { ...message.encEventResponseMessage, eventCreationMessageKey: target } }
 }
+
+describe('message ID', () => {
+	it.each([
+		['WhatsApp Web', Browsers.macOS('Chrome'), /^3EB0[0-9A-F]{18}$/],
+		['WhatsApp Android', Browsers.android('13'), /^AC[0-9A-F]{30}$/]
+	])('looks like one of %s', async (_name, browser, format) => {
+		const { stanza, sent } = await send({ content: { text: 'ciao' }, messageId: null, browser })
+		expect(stanza.attrs.id).toMatch(format)
+		expect(sent.key.id).toBe(stanza.attrs.id)
+	})
+})
 
 describe('poll votes', () => {
 	it('sends an encrypted vote the poll creator can read', async () => {

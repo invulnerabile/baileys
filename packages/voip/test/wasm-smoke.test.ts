@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { before, test } from 'node:test'
-import { type BinaryNode, decodeBinaryNode, encodeBinaryNode, getBinaryNodeChild, getBinaryNodeChildren } from '@invulnerabile/baileys'
+import { type BinaryNode, decodeBinaryNode, encodeBinaryNode, getBinaryNodeChild, getBinaryNodeChildren } from '@solaceproject/baileys'
 import type { HostCallKeys, VoipHost } from '../src/host.js'
 import { loadEngine, type WasmModule } from '../src/wasm.js'
 

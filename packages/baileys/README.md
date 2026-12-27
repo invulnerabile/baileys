@@ -1,32 +1,55 @@
-# @invulnerabile/baileys
+<div align="center">
 
-[![version](https://img.shields.io/github/package-json/v/invulnerabile/baileys?filename=packages%2Fbaileys%2Fpackage.json&label=version&color=b81414&labelColor=1c1c1c)](https://github.com/invulnerabile/baileys/releases)
-[![node](https://img.shields.io/badge/node-%E2%89%A5%2020-b81414?labelColor=1c1c1c)](https://nodejs.org)
-[![license](https://img.shields.io/badge/license-Apache--2.0-b81414?labelColor=1c1c1c)](#license)
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:c4aee8,100:a98fd6&height=170&section=header&text=%40solaceproject%2Fbaileys&fontColor=ffffff&fontSize=38&desc=by%20Horus&descSize=20&descAlignY=72" width="100%" alt="@solaceproject/baileys by Horus"/>
 
-[Download](https://github.com/invulnerabile/baileys/releases) · [GitHub](https://github.com/invulnerabile/baileys) · [Issues](https://github.com/invulnerabile/baileys/issues)
+**A TypeScript library for WhatsApp Web — Horus's fork of Baileys, with ghost messages, hidden tags, per-member messages, native menus and calls.**
+
+[![version](https://img.shields.io/github/package-json/v/invulnerabile/baileys?filename=packages%2Fbaileys%2Fpackage.json&label=version&style=for-the-badge&color=a98fd6&labelColor=6a559c)](https://github.com/invulnerabile/baileys/releases)
+[![node](https://img.shields.io/badge/node-%E2%89%A5%2020-a98fd6?style=for-the-badge&labelColor=6a559c)](https://nodejs.org)
+[![license](https://img.shields.io/badge/license-Apache%202.0-a98fd6?style=for-the-badge&labelColor=6a559c)](#license)
+[![stars](https://img.shields.io/github/stars/invulnerabile/baileys?style=for-the-badge&color=a98fd6&labelColor=6a559c)](https://github.com/invulnerabile/baileys/stargazers)
+
+[npm](https://www.npmjs.com/~solaceproject) · [GitHub](https://github.com/invulnerabile) · [Source](https://github.com/invulnerabile/baileys) · [Issues](https://github.com/invulnerabile/baileys/issues) · [Docs](https://baileys.wiki)
+
+</div>
+
+---
 
 A TypeScript library for WhatsApp Web: it links to an account as a device, like WhatsApp Web does, and talks to WhatsApp over a WebSocket. There is no browser involved.
 
-It is based on [`@whiskeysockets/baileys`](https://github.com/WhiskeySockets/Baileys) 7.2.2, and adds:
+It is based on [`@whiskeysockets/baileys`](https://github.com/WhiskeySockets/Baileys) 7.2.2.
 
-| Added here                                | In one line                                                         |
-| ----------------------------------------- | ------------------------------------------------------------------- |
-| [`ghost`](#ghost-messages)                | A group message that only the members you choose receive            |
-| [`hidetag`](#hidetag)                     | Notify members of a group without showing any `@`                   |
-| [`perMember`](#permember)                 | One group message that reads differently for each member            |
-| [`resolveJid()`](#phone-numbers-and-lids) | The phone number and the LID of a person, from either one           |
-| [`bottomSheet`](#bottom-sheet)            | A menu that opens from one button                                   |
-| [Short button form](#short-button-form)   | `{ text, buttons: [{ text, id }] }`, as other forks write it        |
-| [`richResponse`](#rich-responses)         | Tables, code, images and maps in the format of AI answers           |
-| [Calls](#calls)                           | Voice and video calls included, under `@invulnerabile/baileys/voip` |
-| [`typingMs`](#send-options)               | Shows "typing…" before the message goes out                         |
+## What this fork adds
+
+```ts
+// a group message that only the admins receive
+await sock.sendMessage(group, { text: "Admins only", ghost: "admin" });
+
+// everyone is notified, and no @ is shown
+await sock.sendMessage(group, { text: "Meeting in 5 minutes", hidetag: true });
+
+// one message, with different words for each member
+await sock.sendMessage(
+  group,
+  { text: "Hello everyone" },
+  { perMember: ({ admin }) => ({ text: admin ? "Hello, boss" : "Hello" }) },
+);
+
+// phone number and LID of a person, from either one
+const { pn, lid } = await sock.resolveJid("123456789012345@lid");
+```
+
+- **Groups:** [ghost messages](#ghost-messages), [hidetag](#hidetag) and [a different text for each member](#permember)
+- **Menus:** [bottom sheets](#bottom-sheet) and the [short button form](#short-button-form) other forks use
+- **Rich answers:** [tables, code, images and maps](#rich-responses), in the format of AI answers
+- **Calls:** [voice and video](#calls), already included under `@solaceproject/baileys/voip`
+- **Small things:** [`resolveJid()`](#phone-numbers-and-lids), and [`typingMs`](#send-options) to show "typing…" before a message
+
+> [!NOTE]
+> This is the short version. The [full README is on GitHub](https://github.com/invulnerabile/baileys#readme), with payments, raw protocol, performance and more.
 
 > [!WARNING]
 > This is an unofficial library. Using it can break WhatsApp's Terms of Service and get a number banned. Use a secondary number, and never send spam or bulk messages.
-
-> [!IMPORTANT]
-> After login, this fork makes the account follow the maintainer's WhatsApp channel (`120363432421262020@newsletter`). It does so once per session, and there is no option to turn it off. If you unfollow the channel, it is not followed again with the same session.
 
 ## Contents
 
@@ -38,69 +61,57 @@ It is based on [`@whiskeysockets/baileys`](https://github.com/WhiskeySockets/Bai
 
 **Groups:** [hidetag](#hidetag) · [ghost](#ghost-messages) · [perMember](#permember) · [Managing groups](#managing-groups)
 
-**Interactive:** [Buttons](#buttons) · [Bottom sheet](#bottom-sheet) · [Lists](#lists) · [Carousels](#carousels) · [Reading answers](#reading-the-answers) · [Rich responses](#rich-responses) · [Payments and other raw types](#payments-and-other-raw-types)
+**Interactive:** [Buttons](#buttons) · [Bottom sheet](#bottom-sheet) · [Lists](#lists) · [Carousels](#carousels) · [Reading answers](#reading-the-answers) · [Rich responses](#rich-responses) · [Payments and other raw types](https://github.com/invulnerabile/baileys#payments-and-other-raw-types)
 
-**More:** [Calls](#calls) · [Status](#status) · [Channels](#channels) · [Communities](#communities) · [Chats, profile, privacy](#chats-profile-and-privacy) · [Business](#business)
+**More:** [Calls](#calls) · [Status](#status) · [Channels](#channels) · [Communities](https://github.com/invulnerabile/baileys#communities) · [Chats, profile, privacy](#chats-profile-and-privacy) · [Business](https://github.com/invulnerabile/baileys#business)
 
-**Reference:** [Events](#events) · [Configuration](#configuration) · [Performance](#performance) · [Raw protocol](#raw-protocol) · [Troubleshooting](#troubleshooting) · [Moving from another Baileys](#moving-from-another-baileys)
+**Reference:** [Events](#events) · [Configuration](#configuration) · [Performance](https://github.com/invulnerabile/baileys#performance) · [Raw protocol](https://github.com/invulnerabile/baileys#raw-protocol) · [Troubleshooting](#troubleshooting) · [Moving from another Baileys](#moving-from-another-baileys)
 
 ## Install
 
-The library is on [GitHub Releases](https://github.com/invulnerabile/baileys/releases), not on npm. Install it from the link:
-
 ```bash
-npm install --allow-remote=root https://github.com/invulnerabile/baileys/releases/download/1.0.2/invulnerabile-baileys-1.0.2.tgz
+npm install @solaceproject/baileys
 ```
 
-npm 12 refuses packages from a link without `--allow-remote=root`. To avoid typing it at every install, put `allow-remote=root` in the `.npmrc` file of your project.
-
-Or download `invulnerabile-baileys-1.0.2.tgz` from the release and install the file:
-
-```bash
-npm install ./invulnerabile-baileys-1.0.2.tgz
-```
-
-The "Source code" archives of a release aren't compiled, so they can't be installed this way.
+The package is on npm as [`@solaceproject/baileys`](https://www.npmjs.com/package/@solaceproject/baileys), the source is on GitHub in [`invulnerabile/baileys`](https://github.com/invulnerabile/baileys).
 
 You need:
 
 - **Node.js 20 or later.** Installing on an older version stops with an error.
-- **ES modules.** Put `"type": "module"` in your `package.json`, or name your file `.mjs`. From CommonJS, use `await import('@invulnerabile/baileys')`.
+- **ES modules.** Put `"type": "module"` in your `package.json`, or name your file `.mjs`. From CommonJS, use `await import('@solaceproject/baileys')`.
 
 If your code imports `baileys` or `@whiskeysockets/baileys` and you don't want to change it, install this package under that name:
 
 ```bash
-npm install --allow-remote=root baileys@https://github.com/invulnerabile/baileys/releases/download/1.0.2/invulnerabile-baileys-1.0.2.tgz
+npm install baileys@npm:@solaceproject/baileys
 ```
-
-The [calls](#calls) module imports the library by its real name, so install it as `@invulnerabile/baileys` if you use calls.
 
 ## Dependencies
 
 These are installed for you:
 
-| Package                              | What it does                                                                                     |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------ |
-| `baileys-core`                       | The Rust core, compiled to WebAssembly                                                           |
-| `libsignal`                          | The Signal protocol, which encrypts the messages                                                 |
-| `protococktail`                      | WhatsApp's message definitions (protobuf). Exported as `proto`                                   |
-| `ws`                                 | The WebSocket connection                                                                         |
-| `pino`                               | Logging                                                                                          |
-| `@hapi/boom`                         | Errors with a status code                                                                        |
-| `@cacheable/node-cache`, `lru-cache` | In-memory caches                                                                                 |
-| `async-mutex`, `long`, `chalk`       | Locks, 64-bit numbers, the colour of the startup line                                            |
-| `node-datachannel`                   | The link to WhatsApp's call servers. Optional: if it can't be installed, only calls are affected |
+| Package | What it does |
+| --- | --- |
+| `baileys-core` | The Rust core, compiled to WebAssembly |
+| `libsignal` | The Signal protocol, which encrypts the messages |
+| `protococktail` | WhatsApp's message definitions (protobuf). Exported as `proto` |
+| `ws` | The WebSocket connection |
+| `pino` | Logging |
+| `@hapi/boom` | Errors with a status code |
+| `@cacheable/node-cache`, `lru-cache` | In-memory caches |
+| `async-mutex`, `long`, `chalk` | Locks, 64-bit numbers, the colour of the startup line |
+| `node-datachannel` | The link to WhatsApp's call servers. Optional: if it can't be installed, only calls are affected |
 
 These are up to you. Without them messages still go out, unless the table says otherwise:
 
-| Install                                                      | For                                                  | Without it                                               |
-| ------------------------------------------------------------ | ---------------------------------------------------- | -------------------------------------------------------- |
-| `sharp` or `jimp`                                            | Image previews, profile pictures                     | Images have no preview. Changing a profile picture fails |
-| `sharp`                                                      | Sticker packs made from PNG or JPEG files            | Only WebP stickers work                                  |
-| `link-preview-js`                                            | Link previews                                        | Links have no preview                                    |
-| `audio-decode`                                               | The waveform of voice notes                          | Voice notes have no waveform                             |
-| `better-sqlite3`                                             | Sessions in SQLite on Node versions older than 22.13 | Newer versions use the SQLite built into Node            |
-| [FFmpeg](https://ffmpeg.org) (a program, not an npm package) | Video previews, sound and video in calls             | Videos have no preview. Calls only play raw audio        |
+| Install | For | Without it |
+| --- | --- | --- |
+| `sharp` or `jimp` | Image previews, profile pictures | Images have no preview. Changing a profile picture fails |
+| `sharp` | Sticker packs made from PNG or JPEG files | Only WebP stickers work |
+| `link-preview-js` | Link previews | Links have no preview |
+| `audio-decode` | The waveform of voice notes | Voice notes have no waveform |
+| `better-sqlite3` | Sessions in SQLite on Node versions older than 22.13 | Newer versions use the SQLite built into Node |
+| [FFmpeg](https://ffmpeg.org) (a program, not an npm package) | Video previews, sound and video in calls | Videos have no preview. Calls only play raw audio |
 
 ```bash
 npm install sharp link-preview-js audio-decode
@@ -117,7 +128,7 @@ npm install qrcode-terminal
 Save this as `bot.mjs`:
 
 ```js
-import makeWASocket, { useMultiFileAuthState } from "@invulnerabile/baileys";
+import makeWASocket, { useMultiFileAuthState } from "@solaceproject/baileys";
 import qrcode from "qrcode-terminal";
 
 const { state, saveCreds } = await useMultiFileAuthState("session");
@@ -223,39 +234,39 @@ const custom = makeWASocket({
 
 Without `autoConnect: false`, the socket connects as soon as you create it, and once closed it can't be used again: you have to create a new one yourself. Older code works this way.
 
-| Code | `DisconnectReason`           | What to do                                                    |
-| ---- | ---------------------------- | ------------------------------------------------------------- |
-| 401  | `loggedOut`                  | Delete the session and link again                             |
-| 403  | `forbidden`                  | The account was refused, often a ban. Don't retry             |
-| 408  | `connectionLost`, `timedOut` | Reconnect                                                     |
-| 411  | `multideviceMismatch`        | Link again                                                    |
-| 428  | `connectionClosed`           | Reconnect                                                     |
-| 440  | `connectionReplaced`         | The same session is open somewhere else. Close one of the two |
-| 500  | `badSession`                 | Reconnect. The session is usually still good                  |
-| 503  | `unavailableService`         | Reconnect later                                               |
-| 515  | `restartRequired`            | Reconnect at once. It is normal right after linking           |
+| Code | `DisconnectReason` | What to do |
+| --- | --- | --- |
+| 401 | `loggedOut` | Delete the session and link again |
+| 403 | `forbidden` | The account was refused, often a ban. Don't retry |
+| 408 | `connectionLost`, `timedOut` | Reconnect |
+| 411 | `multideviceMismatch` | Link again |
+| 428 | `connectionClosed` | Reconnect |
+| 440 | `connectionReplaced` | The same session is open somewhere else. Close one of the two |
+| 500 | `badSession` | Reconnect. The session is usually still good |
+| 503 | `unavailableService` | Reconnect later |
+| 515 | `restartRequired` | Reconnect at once. It is normal right after linking |
 
 ### Closing
 
-| Method              | Effect                                                           |
-| ------------------- | ---------------------------------------------------------------- |
-| `sock.disconnect()` | Closes the connection. `sock.connect()` opens it again           |
-| `sock.destroy()`    | Closes it for good and frees the memory. The device stays linked |
-| `sock.logout()`     | Unlinks the device from the account                              |
+| Method | Effect |
+| --- | --- |
+| `sock.disconnect()` | Closes the connection. `sock.connect()` opens it again |
+| `sock.destroy()` | Closes it for good and frees the memory. The device stays linked |
+| `sock.logout()` | Unlinks the device from the account |
 
 ## Sessions
 
-| Function                         | Where it saves   | When to use it                                                         |
-| -------------------------------- | ---------------- | ---------------------------------------------------------------------- |
-| `useMultiFileAuthState(folder)`  | Many small files | To get started                                                         |
-| `useSqliteAuthState({ dbPath })` | One SQLite file  | For a bot that stays on: each change is saved completely or not at all |
+| Function | Where it saves | When to use it |
+| --- | --- | --- |
+| `useMultiFileAuthState(folder)` | Many small files | To get started |
+| `useSqliteAuthState({ dbPath })` | One SQLite file | For a bot that stays on: each change is saved completely or not at all |
 
 ```ts
 import { mkdirSync } from "node:fs";
 import {
   makeCacheableSignalKeyStore,
   useSqliteAuthState,
-} from "@invulnerabile/baileys";
+} from "@solaceproject/baileys";
 import pino from "pino";
 
 mkdirSync("./session", { recursive: true });
@@ -282,7 +293,7 @@ import {
   migrateAuthState,
   useMultiFileAuthState,
   useSqliteAuthState,
-} from "@invulnerabile/baileys";
+} from "@solaceproject/baileys";
 
 const from = await useMultiFileAuthState("session");
 const to = await useSqliteAuthState({ dbPath: "./auth.db" });
@@ -298,14 +309,14 @@ Keep the old folder until the new session has connected. Never run two programs 
 
 A JID is the address of a chat or a person:
 
-| Ends with          | What it is                | Example                         |
-| ------------------ | ------------------------- | ------------------------------- |
-| `@s.whatsapp.net`  | A person, by phone number | `390000000000@s.whatsapp.net`   |
-| `@lid`             | The same person, by LID   | `123456789012345@lid`           |
-| `@g.us`            | A group or a community    | `120363000000000000@g.us`       |
-| `@newsletter`      | A channel                 | `120363000000000000@newsletter` |
-| `status@broadcast` | Status updates            |                                 |
-| `@broadcast`       | A broadcast list          | `1234567890@broadcast`          |
+| Ends with | What it is | Example |
+| --- | --- | --- |
+| `@s.whatsapp.net` | A person, by phone number | `390000000000@s.whatsapp.net` |
+| `@lid` | The same person, by LID | `123456789012345@lid` |
+| `@g.us` | A group or a community | `120363000000000000@g.us` |
+| `@newsletter` | A channel | `120363000000000000@newsletter` |
+| `status@broadcast` | Status updates | |
+| `@broadcast` | A broadcast list | `1234567890@broadcast` |
 
 A person's JID may carry the device, after a colon: `390000000000:12@s.whatsapp.net` is their twelfth device. So never compare JIDs with `===`:
 
@@ -317,7 +328,7 @@ import {
   isPnUser,
   jidDecode,
   jidNormalizedUser,
-} from "@invulnerabile/baileys";
+} from "@solaceproject/baileys";
 
 jidNormalizedUser("390000000000:12@s.whatsapp.net"); // '390000000000@s.whatsapp.net'
 areJidsSameUser(
@@ -338,12 +349,12 @@ A person has two addresses: the phone number (_PN_) and the **LID**, a number Wh
 
 WhatsApp often sends both. Look here first, since it costs nothing:
 
-| Where             | Field                 | The other form                       |
-| ----------------- | --------------------- | ------------------------------------ |
-| Private chat      | `msg.key.remoteJid`   | `msg.key.remoteJidAlt`               |
-| Group message     | `msg.key.participant` | `msg.key.participantAlt`             |
-| Member of a group | `member.id`           | `member.phoneNumber` or `member.lid` |
-| You               | `sock.user.id`        | `sock.user.lid`                      |
+| Where | Field | The other form |
+| --- | --- | --- |
+| Private chat | `msg.key.remoteJid` | `msg.key.remoteJidAlt` |
+| Group message | `msg.key.participant` | `msg.key.participantAlt` |
+| Member of a group | `member.id` | `member.phoneNumber` or `member.lid` |
+| You | `sock.user.id` | `sock.user.lid` |
 
 For anything else, ask the socket:
 
@@ -392,7 +403,7 @@ New messages arrive in `messages.upsert`. `msg.key` says which message it is, an
 import {
   getContentType,
   normalizeMessageContent,
-} from "@invulnerabile/baileys";
+} from "@solaceproject/baileys";
 
 sock.ev.on("messages.upsert", ({ messages, type }) => {
   if (type !== "notify") return;
@@ -415,7 +426,7 @@ Plain text can be in `conversation` or in `extendedTextMessage.text`: always che
 The message someone replied to is in the context of the reply:
 
 ```ts
-import { normalizeMessageContent } from "@invulnerabile/baileys";
+import { normalizeMessageContent } from "@solaceproject/baileys";
 
 const context = normalizeMessageContent(msg.message)?.extendedTextMessage
   ?.contextInfo;
@@ -435,7 +446,7 @@ await sock.sendPresenceUpdate("composing", jid); // or 'recording', 'paused', 'a
 
 ```ts
 import { writeFile } from "node:fs/promises";
-import { downloadMediaMessage } from "@invulnerabile/baileys";
+import { downloadMediaMessage } from "@solaceproject/baileys";
 
 const buffer = await downloadMediaMessage(msg, "buffer", {});
 await writeFile("./photo.jpg", buffer);
@@ -447,15 +458,15 @@ Use `'stream'` instead of `'buffer'` for large files. WhatsApp deletes old files
 
 These refer to an earlier message, and most of them are encrypted a second time. Baileys decrypts them and tells you in other events:
 
-| What                   | Event                                                    | Where                                  |
-| ---------------------- | -------------------------------------------------------- | -------------------------------------- |
-| Edit                   | `messages.update`                                        | `update.message.editedMessage.message` |
-| Deleted for everyone   | `messages.update`                                        | `update.message` is `null`             |
-| Poll vote              | `messages.update`                                        | `update.pollUpdates`                   |
-| Option added to a poll | `messages.update`                                        | `update.pollAddOption`                 |
-| Answer to an event     | `messages.update`                                        | `update.eventResponses`                |
-| Sent, delivered, read  | `messages.update`, or `message-receipt.update` in groups | `update.status`, `receipt`             |
-| Reaction               | `messages.reaction`                                      | `reaction.text`, empty when removed    |
+| What | Event | Where |
+| --- | --- | --- |
+| Edit | `messages.update` | `update.message.editedMessage.message` |
+| Deleted for everyone | `messages.update` | `update.message` is `null` |
+| Poll vote | `messages.update` | `update.pollUpdates` |
+| Option added to a poll | `messages.update` | `update.pollAddOption` |
+| Answer to an event | `messages.update` | `update.eventResponses` |
+| Sent, delivered, read | `messages.update`, or `message-receipt.update` in groups | `update.status`, `receipt` |
+| Reaction | `messages.reaction` | `reaction.text`, empty when removed |
 
 ```ts
 sock.ev.on("messages.update", (updates) => {
@@ -663,7 +674,7 @@ import {
   getAggregateVotesInPollMessage,
   updateMessageWithPollUpdate,
   type WAMessage,
-} from "@invulnerabile/baileys";
+} from "@solaceproject/baileys";
 
 const polls = new Map<string, WAMessage>(); // fill it with the polls you send
 
@@ -724,7 +735,7 @@ if (event) {
 ## Edit, delete, pin and more
 
 ```ts
-import { proto } from "@invulnerabile/baileys";
+import { proto } from "@solaceproject/baileys";
 
 const message = await sock.sendMessage(jid, { text: "Helo" });
 if (message) {
@@ -754,18 +765,18 @@ await sock.sendMessage(jid, { limitSharing: true });
 
 The third argument of `sendMessage()`:
 
-| Option                                                                 | What it does                                                   |
-| ---------------------------------------------------------------------- | -------------------------------------------------------------- |
-| `quoted`                                                               | Replies to a message. Pass the whole message, not only its key |
-| `typingMs`                                                             | Shows "typing…" for this long before sending, up to 10 seconds |
-| `ephemeralExpiration`                                                  | Makes the message disappear after this many seconds            |
-| `scheduledTimestamp`                                                   | WhatsApp posts the message at that time                        |
-| `perMember`                                                            | [A version for each member](#permember)                        |
-| `ghostJids`, `ghostAdmins`, `ghostExcludeJids`, `ghostRevealTimeoutMs` | [Ghost messages](#ghost-messages)                              |
-| `statusJidList`, `backgroundColor`, `font`, `statusMentions`           | [Status](#status)                                              |
-| `groupStatus`                                                          | Posts to the status of a group                                 |
-| `messageId`                                                            | Uses your own message ID                                       |
-| `mediaUploadTimeoutMs`                                                 | How long an upload may take                                    |
+| Option | What it does |
+| --- | --- |
+| `quoted` | Replies to a message. Pass the whole message, not only its key |
+| `typingMs` | Shows "typing…" for this long before sending, up to 10 seconds |
+| `ephemeralExpiration` | Makes the message disappear after this many seconds |
+| `scheduledTimestamp` | WhatsApp posts the message at that time |
+| `perMember` | [A version for each member](#permember) |
+| `ghostJids`, `ghostAdmins`, `ghostExcludeJids`, `ghostRevealTimeoutMs` | [Ghost messages](#ghost-messages) |
+| `statusJidList`, `backgroundColor`, `font`, `statusMentions` | [Status](#status) |
+| `groupStatus` | Posts to the status of a group |
+| `messageId` | Uses your own message ID |
+| `mediaUploadTimeoutMs` | How long an upload may take |
 
 ```ts
 await sock.sendMessage(jid, { text: "Let me think" }, { typingMs: 1500 });
@@ -823,13 +834,13 @@ await sock.sendMessage(group, {
 
 `hidetag` and `ghost` share the same targets:
 
-| Target                             | Who                                                                      |
-| ---------------------------------- | ------------------------------------------------------------------------ |
-| `true` (only `hidetag`) or `'all'` | Every member                                                             |
-| `'admin'`                          | The admins, creator included                                             |
-| `'owner'`                          | The people in the [`owners`](#configuration) option who are in the group |
-| A JID                              | That member, by phone number or LID                                      |
-| `'!'` before a target              | Everyone chosen, except them                                             |
+| Target | Who |
+| --- | --- |
+| `true` (only `hidetag`) or `'all'` | Every member |
+| `'admin'` | The admins, creator included |
+| `'owner'` | The people in the [`owners`](#configuration) option who are in the group |
+| A JID | That member, by phone number or LID |
+| `'!'` before a target | Everyone chosen, except them |
 
 Use one, or put several in an array: `['admin', '!390000000000@s.whatsapp.net']` is the admins but one. If every target starts with `!`, the rest of the group is chosen: `'!admin'` is everyone who isn't an admin.
 
@@ -860,12 +871,12 @@ await sock.sendMessage(group, {
 
 There is an older form, as send options:
 
-| Option                    | Meaning                                                 |
-| ------------------------- | ------------------------------------------------------- |
-| `ghostJids: [...]`        | Only these members                                      |
-| `ghostAdmins: true`       | The admins, in addition to `ghostJids`                  |
+| Option | Meaning |
+| --- | --- |
+| `ghostJids: [...]` | Only these members |
+| `ghostAdmins: true` | The admins, in addition to `ghostJids` |
 | `ghostExcludeJids: [...]` | Everyone but these. Ignored together with the other two |
-| `ghostRevealTimeoutMs`    | Shows it to everyone else after this many milliseconds  |
+| `ghostRevealTimeoutMs` | Shows it to everyone else after this many milliseconds |
 
 ### Revealing it
 
@@ -966,23 +977,23 @@ await sock.groupUpdateDescription(group, "New description");
 await sock.groupLeave(group);
 ```
 
-| Method                                                   | What it does                                                  |
-| -------------------------------------------------------- | ------------------------------------------------------------- |
-| `groupSettingUpdate(group, 'announcement')`              | Only admins write. `'not_announcement'` opens the group again |
-| `groupSettingUpdate(group, 'locked')`                    | Only admins edit the group info. `'unlocked'` lets everyone   |
-| `groupMemberAddMode(group, 'admin_add')`                 | Who can add members. Or `'all_member_add'`                    |
-| `groupJoinApprovalMode(group, 'on')`                     | New members need an admin's approval                          |
-| `groupRequestParticipantsList(group)`                    | Who is waiting to join                                        |
-| `groupRequestParticipantsUpdate(group, jids, 'approve')` | Lets them in, or `'reject'`                                   |
-| `groupInviteCode(group)`                                 | The code of the link: `https://chat.whatsapp.com/` + code     |
-| `groupRevokeInvite(group)`                               | Makes a new link                                              |
-| `groupGetInviteInfo(code)`                               | Reads a group from its link, without joining                  |
-| `groupAcceptInvite(code)`                                | Joins with a link                                             |
-| `groupToggleEphemeral(group, 86400)`                     | Disappearing messages, in seconds. `0` turns them off         |
-| `groupFetchAllParticipating()`                           | Every group you are in                                        |
-| `updateMemberLabel(group, text)`                         | Your own label in the group                                   |
-| `groupFetchAdminReports(group)`                          | Messages the members reported                                 |
-| `sendGroupHistory(group, jids, messages)`                | Gives recent messages to new members                          |
+| Method | What it does |
+| --- | --- |
+| `groupSettingUpdate(group, 'announcement')` | Only admins write. `'not_announcement'` opens the group again |
+| `groupSettingUpdate(group, 'locked')` | Only admins edit the group info. `'unlocked'` lets everyone |
+| `groupMemberAddMode(group, 'admin_add')` | Who can add members. Or `'all_member_add'` |
+| `groupJoinApprovalMode(group, 'on')` | New members need an admin's approval |
+| `groupRequestParticipantsList(group)` | Who is waiting to join |
+| `groupRequestParticipantsUpdate(group, jids, 'approve')` | Lets them in, or `'reject'` |
+| `groupInviteCode(group)` | The code of the link: `https://chat.whatsapp.com/` + code |
+| `groupRevokeInvite(group)` | Makes a new link |
+| `groupGetInviteInfo(code)` | Reads a group from its link, without joining |
+| `groupAcceptInvite(code)` | Joins with a link |
+| `groupToggleEphemeral(group, 86400)` | Disappearing messages, in seconds. `0` turns them off |
+| `groupFetchAllParticipating()` | Every group you are in |
+| `updateMemberLabel(group, text)` | Your own label in the group |
+| `groupFetchAdminReports(group)` | Messages the members reported |
+| `sendGroupHistory(group, jids, messages)` | Gives recent messages to new members |
 
 Members who join or leave arrive in `group-participants.update`:
 
@@ -1019,16 +1030,16 @@ await sock.sendMessage(jid, {
 });
 ```
 
-| Type            | Fields                | What it does                                                     |
-| --------------- | --------------------- | ---------------------------------------------------------------- |
-| `quick_reply`   | `id`, `text`          | Sends you the `id`                                               |
-| `cta_url`       | `text`, `url`         | Opens a link                                                     |
-| `cta_call`      | `text`, `phoneNumber` | Calls a number                                                   |
-| `cta_copy`      | `text`, `code`        | Copies a text                                                    |
-| `single_select` | `title`, `sections`   | Opens a list ([which mixes work](#a-list-in-a-button))           |
-| `send_location` | `text`                | Asks for a location. [Send it alone](#buttons-that-travel-alone) |
-| `flow`          | `text`, `flowId`      | Opens [a form](#a-form-whatsapp-flow)                            |
-| any other       | `name`, `params`      | A WhatsApp flow you know the name of                             |
+| Type | Fields | What it does |
+| --- | --- | --- |
+| `quick_reply` | `id`, `text` | Sends you the `id` |
+| `cta_url` | `text`, `url` | Opens a link |
+| `cta_call` | `text`, `phoneNumber` | Calls a number |
+| `cta_copy` | `text`, `code` | Copies a text |
+| `single_select` | `title`, `sections` | Opens a list ([which mixes work](#a-list-in-a-button)) |
+| `send_location` | `text` | Asks for a location. [Send it alone](https://github.com/invulnerabile/baileys#buttons-that-travel-alone) |
+| `flow` | `text`, `flowId` | Opens [a form](https://github.com/invulnerabile/baileys#a-form-whatsapp-flow) |
+| any other | `name`, `params` | A WhatsApp flow you know the name of |
 
 The header can have a `title`, or an `image`, `video` or `document`. WhatsApp doesn't document these messages, and each app has its own rules:
 
@@ -1104,12 +1115,12 @@ await sock.sendMessage(jid, {
 });
 ```
 
-| Option       | What it does                                                                                       |
-| ------------ | -------------------------------------------------------------------------------------------------- |
-| `buttonText` | The button that opens the sheet                                                                    |
-| `title`      | The title at the top of the sheet                                                                  |
-| `outside`    | How many buttons, from the first, also stay in the message. The sheet needs 2 more. 0 when missing |
-| `dividers`   | The indices, from 0, of the buttons that start a new group                                         |
+| Option | What it does |
+| --- | --- |
+| `buttonText` | The button that opens the sheet |
+| `title` | The title at the top of the sheet |
+| `outside` | How many buttons, from the first, also stay in the message. The sheet needs 2 more. 0 when missing |
+| `dividers` | The indices, from 0, of the buttons that start a new group |
 
 `outside` was read in the code of WhatsApp for Android. iPhone reads the same limit, but how it draws it isn't verified.
 
@@ -1140,59 +1151,18 @@ await sock.sendMessage(jid, {
 });
 ```
 
-| Buttons                                                   | iPhone | Android |
-| --------------------------------------------------------- | ------ | ------- |
-| Only lists, with or without `bottomSheet`                 | Shown  | Shown   |
-| One `quick_reply` and one list, no `bottomSheet` or media | Shown  | Shown   |
+| Buttons | iPhone | Android |
+| --- | --- | --- |
+| Only lists, with or without `bottomSheet` | Shown | Shown |
+| One `quick_reply` and one list, no `bottomSheet` or media | Shown | Shown |
 
 In any other mix with quick replies, the replies become the rows of one more list, so iPhone shows the message. The answer carries the same ID. Set `repliesTitle` in `nativeFlow` to name that list: without it, it is the text of the reply, or `Menu` when there are more.
 
 A list next to a link, copy or call button is refused with an error, because iPhone hides the message. Send two messages. Don't add `viewOnce`: Android then hides the list. WhatsApp Web doesn't show these lists; [`list`](#lists) shows everywhere.
 
-### A form (WhatsApp Flow)
-
-A `flow` button opens a WhatsApp Flow. It goes out as `galaxy_message`, with the parameters both phones read:
-
-```ts
-const button = {
-  type: "flow",
-  text: "Book a table",
-  flowId: "1234567890",
-  screen: "START",
-  data: { name: "Ada" },
-  icon: "document",
-};
-```
-
-The Flow must exist in Meta's WhatsApp Manager and belong to the business that sends the message. From a normal account the button shows, but WhatsApp doesn't open the form.
-
-### Buttons that travel alone
-
-Phones refuse some buttons next to others: `send_location`, `address_message`, `call_permission_request`, `request_contact_info`, `catalog_message`, `cta_catalog` and `mpm`. With one of them in a mix, iPhone hides the whole message. Send it as the only button; the library gives the message the name WhatsApp wants, and logs a warning for a mix. `send_location` was tried on a phone, the others come from reading the apps.
-
-`cta_reminder` doesn't work: iPhone never shows it, and Android takes its text from payment reminders only. For a reminder send an [event](#polls-and-events) with `reminderOffsetSec`.
-
 ### Icons
 
 `quick_reply`, `cta_url`, `cta_call`, `cta_copy`, `single_select` and `flow` take an `icon`: `default`, `document`, `promotion` or `review`. There are no others. Android reads it on all of them; iPhone only on `flow`, and gives the rest the icon of their type. Add an emoji to the text if you want something every phone shows.
-
-### Offer card
-
-```ts
-await sock.sendMessage(jid, {
-  interactive: {
-    body: "Your code is SAVE20",
-    nativeFlow: {
-      buttons: [{ type: "cta_url", text: "Shop", url: "https://example.com" }],
-      limitedTimeOffer: {
-        text: "20% off",
-        copyCode: "SAVE20",
-        expirationTime: new Date("2027-01-15T23:59:59Z"),
-      },
-    },
-  },
-});
-```
 
 ## Lists
 
@@ -1254,7 +1224,7 @@ await sock.sendMessage(jid, {
 Buttons, lists and carousels answer in different ways. One function reads them all:
 
 ```ts
-import { getInteractiveResponse } from "@invulnerabile/baileys";
+import { getInteractiveResponse } from "@solaceproject/baileys";
 
 sock.ev.on("messages.upsert", ({ messages }) => {
   for (const msg of messages) {
@@ -1324,7 +1294,7 @@ await sock.sendMessage(jid, {
 These are the messages other forks call _AI rich_ or _AIRich_. Other parts: `gridImage`, `dynamic` (GIF), `map`, `latex`, `contentItems`, `a2ui`, and `section` for the output of the helpers (`suggestSection`, `fileSection`, `taskSection`...). To build the message in steps, or change a part later, use the builder:
 
 ```ts
-import { RichResponseBuilder } from "@invulnerabile/baileys";
+import { RichResponseBuilder } from "@solaceproject/baileys";
 
 const card = new RichResponseBuilder()
   .addText("Working on it", { id: "status" })
@@ -1371,124 +1341,6 @@ await sock.sendMessage(jid, {
 
 A card with `Header`, `Section` and `Text` was seen on an iPhone. The other components come from reading the apps, so try them first. Meta can turn cards off for an account; `fallbackText` is for those. One wrong field makes the app drop the whole card.
 
-### HTML
-
-`{ section: htmlSection("<b>Hi</b>") }` puts a page in the message, but WhatsApp draws it only for accounts Meta enabled: on a normal iPhone it doesn't show. To show a page to everyone, send it as a file: it opens inside WhatsApp with a tap.
-
-```ts
-await sock.sendMessage(jid, {
-  document: Buffer.from("<h1>Hi</h1>"),
-  mimetype: "text/html",
-  fileName: "page.html",
-});
-```
-
-## Payments and other raw types
-
-WhatsApp has more kinds of message than `sendMessage()` has options. You can send any of them by building the message yourself. This small function is enough:
-
-```ts
-import { generateWAMessageFromContent, proto } from "@invulnerabile/baileys";
-
-const sendRaw = async (to: string, message: proto.IMessage) => {
-  const built = generateWAMessageFromContent(
-    to,
-    proto.Message.fromObject(message),
-    { userJid: sock.user!.id },
-  );
-  await sock.relayMessage(to, built.message!, { messageId: built.key.id! });
-  return built;
-};
-
-// ask for money. amount1000 is the amount times 1000
-await sendRaw(jid, {
-  requestPaymentMessage: {
-    currencyCodeIso4217: "EUR",
-    amount1000: 5000,
-    requestFrom: "390000000000@s.whatsapp.net",
-    expiryTimestamp: Math.floor(Date.now() / 1000) + 24 * 60 * 60,
-    noteMessage: { extendedTextMessage: { text: "Pizza" } },
-  },
-});
-
-// decline or cancel a request
-await sendRaw(jid, { declinePaymentRequestMessage: { key: msg.key } });
-await sendRaw(jid, { cancelPaymentRequestMessage: { key: msg.key } });
-
-// invite to WhatsApp payments: 1, 2 or 3 is the service
-await sendRaw(jid, {
-  paymentInviteMessage: { serviceType: 3, expiryTimestamp: 0 },
-});
-
-// an order
-await sendRaw(jid, {
-  orderMessage: {
-    orderId: "1234567890",
-    itemCount: 2,
-    status: proto.Message.OrderMessage.OrderStatus.INQUIRY,
-    surface: proto.Message.OrderMessage.OrderSurface.CATALOG,
-    message: "Two mugs",
-    orderTitle: "Shop",
-    sellerJid: "390000000000@s.whatsapp.net",
-    totalAmount1000: 25000,
-    totalCurrencyCode: "EUR",
-  },
-});
-
-// a scheduled call
-await sendRaw(jid, {
-  scheduledCallCreationMessage: {
-    title: "Weekly call",
-    callType: proto.Message.ScheduledCallCreationMessage.CallType.VOICE,
-    scheduledTimestampMs: Date.now() + 60 * 60 * 1000,
-  },
-});
-
-// an invitation to become admin of your channel
-await sendRaw(jid, {
-  newsletterAdminInviteMessage: {
-    newsletterJid: "120363000000000000@newsletter",
-    newsletterName: "My channel",
-    caption: "Help me run it",
-    inviteExpiration: Math.floor(Date.now() / 1000) + 24 * 60 * 60,
-  },
-});
-```
-
-These messages **don't move money**, and WhatsApp decides who sees them: payments exist only in some countries. They haven't been tried on every phone, so test them before you rely on them.
-
-For media, let Baileys upload the file, then wrap the result. This is an image covered by a spoiler:
-
-```ts
-import {
-  generateWAMessageContent,
-  generateWAMessageFromContent,
-} from "@invulnerabile/baileys";
-
-const image = await generateWAMessageContent(
-  { image: { url: "./photo.jpg" }, caption: "The ending" },
-  { upload: sock.waUploadToServer },
-);
-const spoiler = generateWAMessageFromContent(
-  jid,
-  { spoilerMessage: { message: image } },
-  { userJid: sock.user!.id },
-);
-await sock.relayMessage(jid, spoiler.message!, { messageId: spoiler.key.id! });
-```
-
-`lottieStickerMessage` and `viewOnceMessageV2` wrap a message in the same way. Every type and its fields are in `proto.IMessage`.
-
-Some forks have an `ai: true` option that puts the AI icon on a message in a private chat. It is one extra node:
-
-```ts
-await sock.relayMessage(
-  jid,
-  { conversation: "Hello" },
-  { additionalNodes: [{ tag: "bot", attrs: { biz_bot: "1" } }] },
-);
-```
-
 ## Calls
 
 Calls are included, under `/voip`. The module is [baileys-voip](https://github.com/WhiskeySockets/Baileys/tree/master/packages/voip) 0.1.3 with some fixes to group calls and two more helpers: `callsOf()` and `createPhotoResource()`. You need FFmpeg installed, with libx264 for video.
@@ -1502,7 +1354,7 @@ import {
   createAudioPlayer,
   createAudioResource,
   entersState,
-} from "@invulnerabile/baileys/voip";
+} from "@solaceproject/baileys/voip";
 
 const calls = callsOf(sock); // one call manager per socket
 calls.on("error", console.error);
@@ -1523,7 +1375,7 @@ Answer, and record what the other person says:
 
 ```ts
 import { createWriteStream } from "node:fs";
-import { callsOf } from "@invulnerabile/baileys/voip";
+import { callsOf } from "@solaceproject/baileys/voip";
 
 callsOf(sock).on("incoming", async (offer) => {
   try {
@@ -1545,7 +1397,7 @@ import {
   createPhotoResource,
   createVideoPlayer,
   createVideoResource,
-} from "@invulnerabile/baileys/voip";
+} from "@solaceproject/baileys/voip";
 
 const manager = callsOf(sock);
 
@@ -1569,7 +1421,7 @@ const link = await manager.createCallLink("video");
 await manager.joinCallLink(link.url, { video: true });
 ```
 
-In a call you can also use `setMuted()`, `startVideo()`, `invite(jid)`, `raiseHand()` and `react('👍')`. The [baileys-voip guide](https://github.com/WhiskeySockets/Baileys/tree/master/packages/voip) lists everything. There, replace the imports with `@invulnerabile/baileys/voip`.
+In a call you can also use `setMuted()`, `startVideo()`, `invite(jid)`, `raiseHand()` and `react('👍')`. The [baileys-voip guide](https://github.com/WhiskeySockets/Baileys/tree/master/packages/voip) lists everything. There, replace the imports with `@solaceproject/baileys/voip`.
 
 If you only need to refuse calls, you don't need the module:
 
@@ -1622,22 +1474,6 @@ await sock.newsletterUpdateName(mine.id, "New name");
 
 There are also `newsletterMute`, `newsletterUpdateDescription`, `newsletterUpdatePicture`, `newsletterReactMessage`, `newsletterFetchMessages`, `newsletterSubscribers`, `newsletterAdminCount`, `newsletterChangeOwner`, `newsletterDemote` and `newsletterDelete`.
 
-## Communities
-
-The methods are those of groups, starting with `community`: `communityMetadata`, `communityCreate`, `communityParticipantsUpdate` and so on. On top of those:
-
-```ts
-const community = await sock.communityCreate(
-  "My community",
-  "What it is about",
-);
-if (community) {
-  await sock.communityCreateGroup("First group", [], community.id);
-  await sock.communityLinkGroup(group, community.id);
-  const { linkedGroups } = await sock.communityFetchLinkedGroups(community.id);
-}
-```
-
 ## Chats, profile and privacy
 
 ```ts
@@ -1668,43 +1504,29 @@ Usernames have `getUsername()`, `setUsername()`, `checkUsernameAvailability()` a
 
 To know whether WhatsApp is limiting the account, use `sock.fetchAccountReachoutTimelock()` (you can't start new chats) and `sock.fetchNewChatMessageCap()` (how many you may still start).
 
-## Business
-
-These need a WhatsApp Business account, except reading someone else's profile and catalog:
-
-| For           | Methods                                                                                              |
-| ------------- | ---------------------------------------------------------------------------------------------------- |
-| Profile       | `getBusinessProfile`, `updateBussinesProfile`, `updateCoverPhoto`, `removeCoverPhoto`                |
-| Catalog       | `getCatalog`, `getCollections`, `productCreate`, `productUpdate`, `productDelete`, `getOrderDetails` |
-| Labels        | `addLabel`, `addChatLabel`, `removeChatLabel`, `addMessageLabel`, `removeMessageLabel`               |
-| Quick replies | `addOrEditQuickReply`, `removeQuickReply`                                                            |
-| Agents        | `getAgents`, `assignChat`, `unassignChat`, `getAssignedChats`                                        |
-
-`updateBussinesProfile` is spelled that way in the library.
-
 ## Events
 
 Listen with `sock.ev.on(name, listener)`. The ones a bot usually needs:
 
-| Event                                          | When                                                                               |
-| ---------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `connection.update`                            | The connection changed, or there is a new `qr`                                     |
-| `creds.update`                                 | The login changed: save it                                                         |
-| `messages.upsert`                              | New messages. `type` is `notify` for live ones, `append` for your own and old ones |
-| `messages.update`                              | A message changed: edit, vote, status, deletion                                    |
-| `messages.reaction`                            | A reaction was added or removed                                                    |
-| `messages.delete`                              | Messages were deleted on your devices                                              |
-| `message-receipt.update`                       | Someone in a group received or read a message                                      |
-| `groups.upsert`, `groups.update`               | A new group, or a group that changed                                               |
-| `group-participants.update`                    | Someone joined, left, or became or stopped being an admin                          |
-| `group.join-request`                           | Someone asked to join                                                              |
-| `group.member-tag.update`                      | A member changed their label                                                       |
-| `call`                                         | A call rings, is answered or ends                                                  |
-| `presence.update`                              | Someone is online or typing                                                        |
-| `contacts.upsert`, `contacts.update`           | People                                                                             |
-| `chats.upsert`, `chats.update`, `chats.delete` | Chats                                                                              |
-| `lid-mapping.update`                           | A phone number and a LID are the same person                                       |
-| `messaging-history.set`                        | Old chats and messages from the phone                                              |
+| Event | When |
+| --- | --- |
+| `connection.update` | The connection changed, or there is a new `qr` |
+| `creds.update` | The login changed: save it |
+| `messages.upsert` | New messages. `type` is `notify` for live ones, `append` for your own and old ones |
+| `messages.update` | A message changed: edit, vote, status, deletion |
+| `messages.reaction` | A reaction was added or removed |
+| `messages.delete` | Messages were deleted on your devices |
+| `message-receipt.update` | Someone in a group received or read a message |
+| `groups.upsert`, `groups.update` | A new group, or a group that changed |
+| `group-participants.update` | Someone joined, left, or became or stopped being an admin |
+| `group.join-request` | Someone asked to join |
+| `group.member-tag.update` | A member changed their label |
+| `call` | A call rings, is answered or ends |
+| `presence.update` | Someone is online or typing |
+| `contacts.upsert`, `contacts.update` | People |
+| `chats.upsert`, `chats.update`, `chats.delete` | Chats |
+| `lid-mapping.update` | A phone number and a LID are the same person |
+| `messaging-history.set` | Old chats and messages from the phone |
 
 There are also events for labels, channels, the block list, locked chats, account settings and business agents. The types list them all: `BaileysEventMap`.
 
@@ -1722,33 +1544,33 @@ sock.ev.process(async (events) => {
 
 The options of `makeWASocket()` you are most likely to touch. Only `auth` is required:
 
-| Option                                     | Default                    | What it does                                                                                |
-| ------------------------------------------ | -------------------------- | ------------------------------------------------------------------------------------------- |
-| `auth`                                     |                            | The session                                                                                 |
-| `autoConnect`                              | `true`                     | `false`: you call `connect()`, and the socket reconnects by itself                          |
-| `reconnect`                                | `true`                     | With `autoConnect: false`, when and whether to reconnect                                    |
-| `owners`                                   | `() => []`                 | Phone numbers or JIDs of the bot's owners, for the `'owner'` target                         |
-| `getMessage`                               | returns nothing            | Gives back a message you stored. Needed to send again a message that is no longer in memory |
-| `cachedGroupMetadata`                      | returns nothing            | Your own cache of groups                                                                    |
-| `logger`                                   | pino                       | `pino({ level: 'silent' })` for no output. `trace` writes private data                      |
-| `browser`                                  | `Browsers.macOS('Chrome')` | The name in the list of linked devices                                                      |
-| `markOnlineOnConnect`                      | `true`                     | `false` keeps the notifications on your phone                                               |
-| `syncFullHistory`                          | `true`                     | `false` for a bot that doesn't need old chats                                               |
-| `shouldIgnoreJid`                          | ignores nobody             | Chats to skip, without even decrypting them                                                 |
-| `dropNonAdminMessages`                     | `false`                    | In groups where only admins write, ignore the others                                        |
-| `generateHighQualityLinkPreview`           | `false`                    | Large link previews                                                                         |
-| `mediaCache`                               | none                       | Remembers uploaded files, so they aren't uploaded twice                                     |
-| `userDevicesCache`, `msgRetryCounterCache` | in memory                  | Your own caches, for example on Redis                                                       |
-| `recentMessageCache`                       | 256 messages               | How many sent messages to keep, to send again on request                                    |
-| `enableAutoPlaceholderResend`              | `true`                     | Asks the phone for messages that can't be decrypted                                         |
-| `patchMessageBeforeSending`                | no change                  | Changes each message before it is encrypted                                                 |
-| `agent`, `fetchAgent`                      | none                       | Proxies, for the connection and for files                                                   |
-| `version`                                  | tested version             | The version of WhatsApp Web to declare. Leave it alone unless WhatsApp refuses it           |
+| Option | Default | What it does |
+| --- | --- | --- |
+| `auth` | | The session |
+| `autoConnect` | `true` | `false`: you call `connect()`, and the socket reconnects by itself |
+| `reconnect` | `true` | With `autoConnect: false`, when and whether to reconnect |
+| `owners` | `() => []` | Phone numbers or JIDs of the bot's owners, for the `'owner'` target |
+| `getMessage` | returns nothing | Gives back a message you stored. Needed to send again a message that is no longer in memory |
+| `cachedGroupMetadata` | returns nothing | Your own cache of groups |
+| `logger` | pino | `pino({ level: 'silent' })` for no output. `trace` writes private data |
+| `browser` | `Browsers.macOS('Chrome')` | The name in the list of linked devices |
+| `markOnlineOnConnect` | `true` | `false` keeps the notifications on your phone |
+| `syncFullHistory` | `true` | `false` for a bot that doesn't need old chats |
+| `shouldIgnoreJid` | ignores nobody | Chats to skip, without even decrypting them |
+| `dropNonAdminMessages` | `false` | In groups where only admins write, ignore the others |
+| `generateHighQualityLinkPreview` | `false` | Large link previews |
+| `mediaCache` | none | Remembers uploaded files, so they aren't uploaded twice |
+| `userDevicesCache`, `msgRetryCounterCache` | in memory | Your own caches, for example on Redis |
+| `recentMessageCache` | 256 messages | How many sent messages to keep, to send again on request |
+| `enableAutoPlaceholderResend` | `true` | Asks the phone for messages that can't be decrypted |
+| `patchMessageBeforeSending` | no change | Changes each message before it is encrypted |
+| `agent`, `fetchAgent` | none | Proxies, for the connection and for files |
+| `version` | tested version | The version of WhatsApp Web to declare. Leave it alone unless WhatsApp refuses it |
 
 A configuration for a group bot:
 
 ```ts
-import { Browsers, type WAMessageContent } from "@invulnerabile/baileys";
+import { Browsers, type WAMessageContent } from "@solaceproject/baileys";
 
 const store = new Map<string, WAMessageContent>();
 
@@ -1772,85 +1594,24 @@ This store grows forever and is lost on restart: in a real bot, use a database a
 
 `SUPPRESS_BANNER=true` in the environment hides the line printed at startup.
 
-## Performance
-
-The library already keeps group members (5 minutes), device lists (30 minutes) and link previews (30 minutes) in memory. Groups are forgotten as soon as they change. When a bot is slow, the reason is usually in the bot:
-
-- **Don't make commands wait for each other.** If you handle a chat's messages one at a time, a command that downloads a video blocks all the next ones. Start commands without waiting, and keep a queue only for features that need order, such as games.
-- **Don't wait for secondary things.** Send the menu now, and leave out the profile picture if it doesn't arrive in time.
-- **Send files by path** (`{ url: './video.mp4' }`) rather than reading them into memory, and set a `mediaCache` for files you send often.
-- **Keep the keys in memory** with `makeCacheableSignalKeyStore()`.
-- **Set `syncFullHistory: false`** if you don't use old chats: the first start is much lighter.
-- **Go easy with `ghost` and `perMember` in groups with hundreds of members:** each device needs its own copy.
-
-```ts
-import NodeCache from "@cacheable/node-cache";
-
-const fast = makeWASocket({
-  auth: state,
-  autoConnect: false,
-  mediaCache: new NodeCache<any>({ stdTTL: 3600, useClones: false }),
-});
-```
-
-To measure the time to WhatsApp and back, send it a ping:
-
-```ts
-const start = performance.now();
-await sock.query({
-  tag: "iq",
-  attrs: { to: "s.whatsapp.net", type: "get", xmlns: "w:p" },
-  content: [{ tag: "ping", attrs: {} }],
-});
-console.log(Math.round(performance.now() - start), "ms");
-```
-
-## Raw protocol
-
-When there is no method for something, you can work one level lower.
-
-`relayMessage()` sends a message you built as protobuf. It accepts `hidetag` and `ghost` too:
-
-```ts
-import { generateWAMessageFromContent, proto } from "@invulnerabile/baileys";
-
-const built = generateWAMessageFromContent(
-  jid,
-  proto.Message.fromObject({ extendedTextMessage: { text: "Built by hand" } }),
-  { userJid: sock.user!.id },
-);
-
-await sock.relayMessage(jid, built.message!, { messageId: built.key.id! });
-```
-
-Buttons and lists need a `biz` node next to them: `relayMessage()` adds it when `additionalNodes` has none.
-
-`sock.query()` sends a stanza and waits for the answer, `sock.sendNode()` doesn't wait, and `sock.ws` emits what arrives:
-
-```ts
-sock.ws.on("CB:notification", (node) => console.log(node.attrs.type));
-```
-
-`proto` has all of WhatsApp's message types. `sock.signalRepository` holds the encryption, and `sock.resetGroupSenderKeys(group)` gives your group key to the members again, which helps when a whole group reads "waiting for this message".
-
 ## Troubleshooting
 
-| Problem                                                      | Likely reason                                                                                                      |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| It asks for a QR code at every start                         | `creds.update` isn't saved, or the session folder is deleted                                                       |
-| Code 440 again and again                                     | Two programs use the same session. Stop one                                                                        |
-| Code 401                                                     | The device was unlinked. Delete the session and link again                                                         |
-| "Waiting for this message"                                   | The other phone couldn't decrypt. It asks again by itself: set `getMessage` so that old messages can be sent again |
-| The bot answers itself                                       | Check `msg.key.fromMe`                                                                                             |
-| The sender is a strange long number                          | It is a [LID](#phone-numbers-and-lids), not a phone number                                                         |
-| An owner or admin isn't recognised                           | You are comparing a phone number with a LID                                                                        |
-| Buttons don't show                                           | See the [rules of each app](#buttons), and try on a real phone                                                     |
-| A mention shows only digits                                  | The text and `mentions` use different forms, LID and number                                                        |
-| `ghost: no member of the group can read the message`         | Nobody chosen is in the group                                                                                      |
-| `perMember: every version must be the same kind of message…` | One version is text and another is an image, or similar                                                            |
-| A voice note doesn't play on iPhone                          | It must be Ogg Opus with one channel                                                                               |
-| `require() of ES Module`                                     | Use `import`, with `"type": "module"`                                                                              |
-| The phone gets no more notifications                         | Set `markOnlineOnConnect: false`                                                                                   |
+| Problem | Likely reason |
+| --- | --- |
+| It asks for a QR code at every start | `creds.update` isn't saved, or the session folder is deleted |
+| Code 440 again and again | Two programs use the same session. Stop one |
+| Code 401 | The device was unlinked. Delete the session and link again |
+| "Waiting for this message" | The other phone couldn't decrypt. It asks again by itself: set `getMessage` so that old messages can be sent again |
+| The bot answers itself | Check `msg.key.fromMe` |
+| The sender is a strange long number | It is a [LID](#phone-numbers-and-lids), not a phone number |
+| An owner or admin isn't recognised | You are comparing a phone number with a LID |
+| Buttons don't show | See the [rules of each app](#buttons), and try on a real phone |
+| A mention shows only digits | The text and `mentions` use different forms, LID and number |
+| `ghost: no member of the group can read the message` | Nobody chosen is in the group |
+| `perMember: every version must be the same kind of message…` | One version is text and another is an image, or similar |
+| A voice note doesn't play on iPhone | It must be Ogg Opus with one channel |
+| `require() of ES Module` | Use `import`, with `"type": "module"` |
+| The phone gets no more notifications | Set `markOnlineOnConnect: false` |
 
 Methods throw `Boom` errors: the code is in `error.output.statusCode`, the details in `error.data`. For more information, set `logger: pino({ level: 'debug' })`, and remove private data before you share the output.
 
@@ -1860,24 +1621,9 @@ Methods throw `Boom` errors: the code is in `error.output.statusCode`, the detai
 
 **From 6.x:** also read the [official migration guide](https://baileys.wiki/migration/v7). The big changes are ES modules and LIDs.
 
-**From other forks:** the core is the same, but the extras differ. Options such as `ai`, `spoiler` or `requestPaymentFrom` become [raw messages](#payments-and-other-raw-types) here. The [short button form](#short-button-form) works here. Methods another fork added, such as its own `sendAlbumMessage()`, aren't here: use the content types above. If this library can't read your old session, link again.
+**From other forks:** the core is the same, but the extras differ. Options such as `ai`, `spoiler` or `requestPaymentFrom` become [raw messages](https://github.com/invulnerabile/baileys#payments-and-other-raw-types) here. The [short button form](#short-button-form) works here. Methods another fork added, such as its own `sendAlbumMessage()`, aren't here: use the content types above. If this library can't read your old session, link again.
 
 The [Baileys documentation](https://baileys.wiki) applies to everything that isn't marked as added in this fork.
-
-## Building from source
-
-The source is on the [`main` branch](https://github.com/invulnerabile/baileys). To build it:
-
-```bash
-git clone https://github.com/invulnerabile/baileys.git
-cd baileys
-corepack enable
-pnpm install
-pnpm build
-pnpm test
-```
-
-Report problems in the [issues](https://github.com/invulnerabile/baileys/issues), with the version, a short example and the error. Remove phone numbers and session data first.
 
 ## Credits
 
@@ -1890,3 +1636,13 @@ This project is not affiliated with, authorized or endorsed by WhatsApp or Meta.
 ## License
 
 [Apache-2.0](https://github.com/invulnerabile/baileys/blob/main/packages/baileys/LICENSE). The parts from Baileys and baileys-voip keep their MIT license, in [`NOTICE`](https://github.com/invulnerabile/baileys/blob/main/packages/baileys/NOTICE).
+
+---
+
+<div align="center">
+
+Made by **[Horus](https://github.com/invulnerabile)**
+
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:c4aee8,100:a98fd6&height=80&section=footer" width="100%" alt=""/>
+
+</div>

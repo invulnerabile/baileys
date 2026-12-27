@@ -1,14 +1,14 @@
 THIRD-PARTY ATTRIBUTION
 =======================
 
-Project:   @invulnerabile/baileys
+Project:   @solaceproject/baileys
 License:   Apache-2.0 (see LICENSE)
 Copyright: (c) 2026 Horus
 
 The license of THIS project is Apache-2.0 (see the LICENSE file). The section
 below is third-party attribution only — it is NOT the license of this project.
 
-@invulnerabile/baileys is a fork of "Baileys" by WhiskeySockets. The parts
+@solaceproject/baileys is a fork of "Baileys" by WhiskeySockets. The parts
 derived from that upstream code keep its original MIT notice, retained here as
 that license requires:
 

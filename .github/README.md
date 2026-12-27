@@ -1,32 +1,52 @@
-# @invulnerabile/baileys
+<div align="center">
 
-[![version](https://img.shields.io/github/package-json/v/invulnerabile/baileys?filename=packages%2Fbaileys%2Fpackage.json&label=version&color=b81414&labelColor=1c1c1c)](https://github.com/invulnerabile/baileys/releases)
-[![node](https://img.shields.io/badge/node-%E2%89%A5%2020-b81414?labelColor=1c1c1c)](https://nodejs.org)
-[![license](https://img.shields.io/badge/license-Apache--2.0-b81414?labelColor=1c1c1c)](#license)
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:c4aee8,100:a98fd6&height=170&section=header&text=%40solaceproject%2Fbaileys&fontColor=ffffff&fontSize=38&desc=by%20Horus&descSize=20&descAlignY=72" width="100%" alt="@solaceproject/baileys by Horus"/>
 
-[Download](https://github.com/invulnerabile/baileys/releases) · [GitHub](https://github.com/invulnerabile/baileys) · [Issues](https://github.com/invulnerabile/baileys/issues)
+**A TypeScript library for WhatsApp Web — Horus's fork of Baileys, with ghost messages, hidden tags, per-member messages, native menus and calls.**
+
+[![version](https://img.shields.io/github/package-json/v/invulnerabile/baileys?filename=packages%2Fbaileys%2Fpackage.json&label=version&style=for-the-badge&color=a98fd6&labelColor=6a559c)](https://github.com/invulnerabile/baileys/releases)
+[![node](https://img.shields.io/badge/node-%E2%89%A5%2020-a98fd6?style=for-the-badge&labelColor=6a559c)](https://nodejs.org)
+[![license](https://img.shields.io/badge/license-Apache%202.0-a98fd6?style=for-the-badge&labelColor=6a559c)](#license)
+[![stars](https://img.shields.io/github/stars/invulnerabile/baileys?style=for-the-badge&color=a98fd6&labelColor=6a559c)](https://github.com/invulnerabile/baileys/stargazers)
+
+[npm](https://www.npmjs.com/~solaceproject) · [GitHub](https://github.com/invulnerabile) · [Source](https://github.com/invulnerabile/baileys) · [Issues](https://github.com/invulnerabile/baileys/issues) · [Docs](https://baileys.wiki)
+
+</div>
+
+---
 
 A TypeScript library for WhatsApp Web: it links to an account as a device, like WhatsApp Web does, and talks to WhatsApp over a WebSocket. There is no browser involved.
 
-It is based on [`@whiskeysockets/baileys`](https://github.com/WhiskeySockets/Baileys) 7.2.2, and adds:
+It is based on [`@whiskeysockets/baileys`](https://github.com/WhiskeySockets/Baileys) 7.2.2.
 
-| Added here                                | In one line                                                         |
-| ----------------------------------------- | ------------------------------------------------------------------- |
-| [`ghost`](#ghost-messages)                | A group message that only the members you choose receive            |
-| [`hidetag`](#hidetag)                     | Notify members of a group without showing any `@`                   |
-| [`perMember`](#permember)                 | One group message that reads differently for each member            |
-| [`resolveJid()`](#phone-numbers-and-lids) | The phone number and the LID of a person, from either one           |
-| [`bottomSheet`](#bottom-sheet)            | A menu that opens from one button                                   |
-| [Short button form](#short-button-form)   | `{ text, buttons: [{ text, id }] }`, as other forks write it        |
-| [`richResponse`](#rich-responses)         | Tables, code, images and maps in the format of AI answers           |
-| [Calls](#calls)                           | Voice and video calls included, under `@invulnerabile/baileys/voip` |
-| [`typingMs`](#send-options)               | Shows "typing…" before the message goes out                         |
+## What this fork adds
+
+```ts
+// a group message that only the admins receive
+await sock.sendMessage(group, { text: "Admins only", ghost: "admin" });
+
+// everyone is notified, and no @ is shown
+await sock.sendMessage(group, { text: "Meeting in 5 minutes", hidetag: true });
+
+// one message, with different words for each member
+await sock.sendMessage(
+  group,
+  { text: "Hello everyone" },
+  { perMember: ({ admin }) => ({ text: admin ? "Hello, boss" : "Hello" }) },
+);
+
+// phone number and LID of a person, from either one
+const { pn, lid } = await sock.resolveJid("123456789012345@lid");
+```
+
+- **Groups:** [ghost messages](#ghost-messages), [hidetag](#hidetag) and [a different text for each member](#permember)
+- **Menus:** [bottom sheets](#bottom-sheet) and the [short button form](#short-button-form) other forks use
+- **Rich answers:** [tables, code, images and maps](#rich-responses), in the format of AI answers
+- **Calls:** [voice and video](#calls), already included under `@solaceproject/baileys/voip`
+- **Small things:** [`resolveJid()`](#phone-numbers-and-lids), and [`typingMs`](#send-options) to show "typing…" before a message
 
 > [!WARNING]
 > This is an unofficial library. Using it can break WhatsApp's Terms of Service and get a number banned. Use a secondary number, and never send spam or bulk messages.
-
-> [!IMPORTANT]
-> After login, this fork makes the account follow the maintainer's WhatsApp channel (`120363432421262020@newsletter`). It does so once per session, and there is no option to turn it off. If you unfollow the channel, it is not followed again with the same session.
 
 ## Contents
 
@@ -46,34 +66,22 @@ It is based on [`@whiskeysockets/baileys`](https://github.com/WhiskeySockets/Bai
 
 ## Install
 
-The library is on [GitHub Releases](https://github.com/invulnerabile/baileys/releases), not on npm. Install it from the link:
-
 ```bash
-npm install --allow-remote=root https://github.com/invulnerabile/baileys/releases/download/1.0.2/invulnerabile-baileys-1.0.2.tgz
+npm install @solaceproject/baileys
 ```
 
-npm 12 refuses packages from a link without `--allow-remote=root`. To avoid typing it at every install, put `allow-remote=root` in the `.npmrc` file of your project.
-
-Or download `invulnerabile-baileys-1.0.2.tgz` from the release and install the file:
-
-```bash
-npm install ./invulnerabile-baileys-1.0.2.tgz
-```
-
-The "Source code" archives of a release aren't compiled, so they can't be installed this way.
+The package is on npm as [`@solaceproject/baileys`](https://www.npmjs.com/package/@solaceproject/baileys), the source is on GitHub in [`invulnerabile/baileys`](https://github.com/invulnerabile/baileys).
 
 You need:
 
 - **Node.js 20 or later.** Installing on an older version stops with an error.
-- **ES modules.** Put `"type": "module"` in your `package.json`, or name your file `.mjs`. From CommonJS, use `await import('@invulnerabile/baileys')`.
+- **ES modules.** Put `"type": "module"` in your `package.json`, or name your file `.mjs`. From CommonJS, use `await import('@solaceproject/baileys')`.
 
 If your code imports `baileys` or `@whiskeysockets/baileys` and you don't want to change it, install this package under that name:
 
 ```bash
-npm install --allow-remote=root baileys@https://github.com/invulnerabile/baileys/releases/download/1.0.2/invulnerabile-baileys-1.0.2.tgz
+npm install baileys@npm:@solaceproject/baileys
 ```
-
-The [calls](#calls) module imports the library by its real name, so install it as `@invulnerabile/baileys` if you use calls.
 
 ## Dependencies
 
@@ -117,7 +125,7 @@ npm install qrcode-terminal
 Save this as `bot.mjs`:
 
 ```js
-import makeWASocket, { useMultiFileAuthState } from "@invulnerabile/baileys";
+import makeWASocket, { useMultiFileAuthState } from "@solaceproject/baileys";
 import qrcode from "qrcode-terminal";
 
 const { state, saveCreds } = await useMultiFileAuthState("session");
@@ -255,7 +263,7 @@ import { mkdirSync } from "node:fs";
 import {
   makeCacheableSignalKeyStore,
   useSqliteAuthState,
-} from "@invulnerabile/baileys";
+} from "@solaceproject/baileys";
 import pino from "pino";
 
 mkdirSync("./session", { recursive: true });
@@ -282,7 +290,7 @@ import {
   migrateAuthState,
   useMultiFileAuthState,
   useSqliteAuthState,
-} from "@invulnerabile/baileys";
+} from "@solaceproject/baileys";
 
 const from = await useMultiFileAuthState("session");
 const to = await useSqliteAuthState({ dbPath: "./auth.db" });
@@ -317,7 +325,7 @@ import {
   isPnUser,
   jidDecode,
   jidNormalizedUser,
-} from "@invulnerabile/baileys";
+} from "@solaceproject/baileys";
 
 jidNormalizedUser("390000000000:12@s.whatsapp.net"); // '390000000000@s.whatsapp.net'
 areJidsSameUser(
@@ -392,7 +400,7 @@ New messages arrive in `messages.upsert`. `msg.key` says which message it is, an
 import {
   getContentType,
   normalizeMessageContent,
-} from "@invulnerabile/baileys";
+} from "@solaceproject/baileys";
 
 sock.ev.on("messages.upsert", ({ messages, type }) => {
   if (type !== "notify") return;
@@ -415,7 +423,7 @@ Plain text can be in `conversation` or in `extendedTextMessage.text`: always che
 The message someone replied to is in the context of the reply:
 
 ```ts
-import { normalizeMessageContent } from "@invulnerabile/baileys";
+import { normalizeMessageContent } from "@solaceproject/baileys";
 
 const context = normalizeMessageContent(msg.message)?.extendedTextMessage
   ?.contextInfo;
@@ -435,7 +443,7 @@ await sock.sendPresenceUpdate("composing", jid); // or 'recording', 'paused', 'a
 
 ```ts
 import { writeFile } from "node:fs/promises";
-import { downloadMediaMessage } from "@invulnerabile/baileys";
+import { downloadMediaMessage } from "@solaceproject/baileys";
 
 const buffer = await downloadMediaMessage(msg, "buffer", {});
 await writeFile("./photo.jpg", buffer);
@@ -663,7 +671,7 @@ import {
   getAggregateVotesInPollMessage,
   updateMessageWithPollUpdate,
   type WAMessage,
-} from "@invulnerabile/baileys";
+} from "@solaceproject/baileys";
 
 const polls = new Map<string, WAMessage>(); // fill it with the polls you send
 
@@ -724,7 +732,7 @@ if (event) {
 ## Edit, delete, pin and more
 
 ```ts
-import { proto } from "@invulnerabile/baileys";
+import { proto } from "@solaceproject/baileys";
 
 const message = await sock.sendMessage(jid, { text: "Helo" });
 if (message) {
@@ -1254,7 +1262,7 @@ await sock.sendMessage(jid, {
 Buttons, lists and carousels answer in different ways. One function reads them all:
 
 ```ts
-import { getInteractiveResponse } from "@invulnerabile/baileys";
+import { getInteractiveResponse } from "@solaceproject/baileys";
 
 sock.ev.on("messages.upsert", ({ messages }) => {
   for (const msg of messages) {
@@ -1324,7 +1332,7 @@ await sock.sendMessage(jid, {
 These are the messages other forks call _AI rich_ or _AIRich_. Other parts: `gridImage`, `dynamic` (GIF), `map`, `latex`, `contentItems`, `a2ui`, and `section` for the output of the helpers (`suggestSection`, `fileSection`, `taskSection`...). To build the message in steps, or change a part later, use the builder:
 
 ```ts
-import { RichResponseBuilder } from "@invulnerabile/baileys";
+import { RichResponseBuilder } from "@solaceproject/baileys";
 
 const card = new RichResponseBuilder()
   .addText("Working on it", { id: "status" })
@@ -1388,7 +1396,7 @@ await sock.sendMessage(jid, {
 WhatsApp has more kinds of message than `sendMessage()` has options. You can send any of them by building the message yourself. This small function is enough:
 
 ```ts
-import { generateWAMessageFromContent, proto } from "@invulnerabile/baileys";
+import { generateWAMessageFromContent, proto } from "@solaceproject/baileys";
 
 const sendRaw = async (to: string, message: proto.IMessage) => {
   const built = generateWAMessageFromContent(
@@ -1463,7 +1471,7 @@ For media, let Baileys upload the file, then wrap the result. This is an image c
 import {
   generateWAMessageContent,
   generateWAMessageFromContent,
-} from "@invulnerabile/baileys";
+} from "@solaceproject/baileys";
 
 const image = await generateWAMessageContent(
   { image: { url: "./photo.jpg" }, caption: "The ending" },
@@ -1502,7 +1510,7 @@ import {
   createAudioPlayer,
   createAudioResource,
   entersState,
-} from "@invulnerabile/baileys/voip";
+} from "@solaceproject/baileys/voip";
 
 const calls = callsOf(sock); // one call manager per socket
 calls.on("error", console.error);
@@ -1523,7 +1531,7 @@ Answer, and record what the other person says:
 
 ```ts
 import { createWriteStream } from "node:fs";
-import { callsOf } from "@invulnerabile/baileys/voip";
+import { callsOf } from "@solaceproject/baileys/voip";
 
 callsOf(sock).on("incoming", async (offer) => {
   try {
@@ -1545,7 +1553,7 @@ import {
   createPhotoResource,
   createVideoPlayer,
   createVideoResource,
-} from "@invulnerabile/baileys/voip";
+} from "@solaceproject/baileys/voip";
 
 const manager = callsOf(sock);
 
@@ -1569,7 +1577,7 @@ const link = await manager.createCallLink("video");
 await manager.joinCallLink(link.url, { video: true });
 ```
 
-In a call you can also use `setMuted()`, `startVideo()`, `invite(jid)`, `raiseHand()` and `react('👍')`. The [baileys-voip guide](https://github.com/WhiskeySockets/Baileys/tree/master/packages/voip) lists everything. There, replace the imports with `@invulnerabile/baileys/voip`.
+In a call you can also use `setMuted()`, `startVideo()`, `invite(jid)`, `raiseHand()` and `react('👍')`. The [baileys-voip guide](https://github.com/WhiskeySockets/Baileys/tree/master/packages/voip) lists everything. There, replace the imports with `@solaceproject/baileys/voip`.
 
 If you only need to refuse calls, you don't need the module:
 
@@ -1748,7 +1756,7 @@ The options of `makeWASocket()` you are most likely to touch. Only `auth` is req
 A configuration for a group bot:
 
 ```ts
-import { Browsers, type WAMessageContent } from "@invulnerabile/baileys";
+import { Browsers, type WAMessageContent } from "@solaceproject/baileys";
 
 const store = new Map<string, WAMessageContent>();
 
@@ -1812,7 +1820,7 @@ When there is no method for something, you can work one level lower.
 `relayMessage()` sends a message you built as protobuf. It accepts `hidetag` and `ghost` too:
 
 ```ts
-import { generateWAMessageFromContent, proto } from "@invulnerabile/baileys";
+import { generateWAMessageFromContent, proto } from "@solaceproject/baileys";
 
 const built = generateWAMessageFromContent(
   jid,
@@ -1890,3 +1898,13 @@ This project is not affiliated with, authorized or endorsed by WhatsApp or Meta.
 ## License
 
 [Apache-2.0](https://github.com/invulnerabile/baileys/blob/main/packages/baileys/LICENSE). The parts from Baileys and baileys-voip keep their MIT license, in [`NOTICE`](https://github.com/invulnerabile/baileys/blob/main/packages/baileys/NOTICE).
+
+---
+
+<div align="center">
+
+Made by **[Horus](https://github.com/invulnerabile)**
+
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:c4aee8,100:a98fd6&height=80&section=footer" width="100%" alt=""/>
+
+</div>

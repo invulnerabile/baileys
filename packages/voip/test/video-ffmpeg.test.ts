@@ -107,6 +107,25 @@ test('requestKeyframe restarts the encoder for an IDR soon after, without losing
 	assert.equal(resource.requestKeyframe(), false)
 })
 
+test('keyframe requests from many receivers share one IDR a second', { skip }, async () => {
+	const resource = testsrc(6, { keyframeInterval: 300 })
+	const frames = await drain(resource, () => void resource.requestKeyframe())
+
+	assert.equal(frames.length, 90)
+	const keyframes = keyframeIndexes(frames)
+	const gaps = keyframes.slice(1).map((index, i) => index - keyframes[i]!)
+	assert.ok(keyframes.length >= 4, `only ${keyframes.length} IDRs`)
+	assert.ok(Math.min(...gaps) >= 15, `IDRs at ${keyframes}`)
+})
+
+test('a keyframe request is already answered while a periodic IDR waits to be read', { skip }, async () => {
+	const resource = testsrc(4, { keyframeInterval: 20 })
+	const frames = await drain(resource, (_frame, index) => {
+		if (index === 19) resource.requestKeyframe()
+	})
+	assert.deepEqual(keyframeIndexes(frames), [0, 20, 40])
+})
+
 test('Raw yuv420p input is encoded frame for frame', { skip }, async () => {
 	const input = new PassThrough()
 	const frame = Buffer.alloc((64 * 48 * 3) / 2, 0x80)

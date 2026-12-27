@@ -8,7 +8,7 @@ import {
 	proto,
 	type SignalDataTypeMap,
 	type WASocket
-} from '@invulnerabile/baileys'
+} from '@solaceproject/baileys'
 import { type CallStanzaAck, createVoipHost, tapCallStanzas } from '../src/baileys-host.js'
 
 const peer = '1234@lid'
@@ -317,6 +317,29 @@ test('encryptForDevices rebuilds a stale session once and keys the device', asyn
 	assert.equal(errors.length, 0)
 })
 
+test('encryptForDevices rebuilds every stale session in one round trip, in the order it was given', async () => {
+	const { fake, host, calls } = fakeSocket()
+	const encrypt = fake.signalRepository.encryptMessage
+	const stale = new Set([companion, '777:1@lid'])
+	fake.signalRepository.encryptMessage = options =>
+		stale.has(options.jid) ? Promise.reject(new Error('missing session')) : encrypt(options)
+	fake.assertSessions = async (jids, force) => {
+		calls.push(`sessions ${jids.join(',')}${force ? ' force' : ''}`)
+		if (force) for (const jid of jids) stale.delete(jid)
+	}
+
+	const devices = [companion, peer, '777:1@lid']
+	const keys = await host.encryptForDevices(devices, plaintext, 'requireAll')
+	assert.deepEqual(
+		keys.deviceKeys.map(({ jid }) => jid),
+		devices
+	)
+	assert.deepEqual(
+		calls.filter(call => call.endsWith('force')),
+		[`sessions ${companion},777:1@lid force`]
+	)
+})
+
 test('call stanzas reach the engine with a roster and a relay it can read', async () => {
 	const { fake, sock } = fakeSocket()
 	const hook = withHook(fake)
@@ -386,26 +409,60 @@ function withHook(fake: ReturnType<typeof fakeSocket>['fake']) {
 	return hook
 }
 
-test('encryptForDevices with requireAll fails on any device it cannot key', async () => {
+test('a device that cannot be keyed is left out of a key rotation instead of ending the call', async () => {
 	const { fake, host, errors } = fakeSocket()
+	const sent: BinaryNode[] = []
+	fake.sendNode = async node => void sent.push(node)
 	const encrypt = fake.signalRepository.encryptMessage
-	fake.signalRepository.encryptMessage = options => {
-		if (options.jid === companion) return Promise.reject(new Error('missing session'))
-		return encrypt(options)
-	}
-	await assert.rejects(host.encryptForDevices([peer, companion], plaintext, 'requireAll'), /missing session/)
-	const keys = await host.encryptForDevices([peer, companion], plaintext, 'skipUnverifiablePrekeys')
+	fake.signalRepository.encryptMessage = options =>
+		options.jid === companion ? Promise.reject(new Error('missing session')) : encrypt(options)
+
+	// The engine ends the call unless every device comes back, so the one left out is there too...
+	const keys = await host.encryptForDevices([peer, companion], plaintext, 'requireAll')
 	assert.deepEqual(
 		keys.deviceKeys.map(({ jid }) => jid),
-		[peer]
+		[peer, companion]
 	)
 	assert.equal(errors.length, 1)
 
-	fake.signalRepository.encryptMessage = encrypt
-	fake.authState.creds.account = undefined
-	await assert.rejects(
-		host.encryptForDevices([peer, companion], plaintext, 'requireAll'),
-		/missing call device identity/i
+	// ...and what the engine then sends it never leaves.
+	for (const { jid, type, ciphertext } of keys.deviceKeys) {
+		const enc: BinaryNode = { tag: 'enc', attrs: { type }, content: ciphertext }
+		await host.sendNode(
+			encodeBinaryNode({
+				tag: 'call',
+				attrs: { id: 'request.1', to: jid },
+				content: [{ tag: 'enc_rekey', attrs: { 'call-id': 'test-call' }, content: [enc] }]
+			})
+		)
+	}
+	assert.deepEqual(
+		sent.map(node => node.attrs.to),
+		[peer]
+	)
+
+	const offered = await host.encryptForDevices([peer, companion], plaintext, 'skipUnverifiablePrekeys')
+	assert.deepEqual(
+		offered.deviceKeys.map(({ jid }) => jid),
+		[peer]
+	)
+})
+
+test('a key rotation fails when no device can be keyed', async () => {
+	const { fake, host } = fakeSocket()
+	fake.signalRepository.encryptMessage = () => Promise.reject(new Error('missing session'))
+	await assert.rejects(host.encryptForDevices([peer, companion], plaintext, 'requireAll'), /no devices/i)
+})
+
+test('sessions that cannot be fetched for one device do not stop the others from being keyed', async () => {
+	const { fake, host } = fakeSocket()
+	fake.assertSessions = async jids => {
+		if (jids.includes(companion)) throw new Error('not-acceptable')
+	}
+	const keys = await host.encryptForDevices([peer, companion], plaintext)
+	assert.deepEqual(
+		keys.deviceKeys.map(({ jid }) => jid),
+		[peer, companion]
 	)
 })
 

@@ -296,7 +296,7 @@ importers:
         specifier: 8.23.0
         version: 8.23.0
     devDependencies:
-      '@invulnerabile/baileys':
+      '@solaceproject/baileys':
         specifier: workspace:*
         version: link:../baileys
       '@types/node':

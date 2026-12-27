@@ -1,9 +1,9 @@
 import { EventEmitter } from 'node:events'
-import type { WASocket } from '@invulnerabile/baileys'
+import type { WASocket } from '@solaceproject/baileys'
 import { type CallStanzaAck, createVoipHost, tapCallStanzas } from './baileys-host.js'
 import { Call, type CallKind } from './call.js'
 import type { RelayDialer, VoipHost } from './host.js'
-import { createNodeDatachannelDialer } from './relay/node.js'
+import { createNodeDialer } from './relay/auto.js'
 import { forwardEngineLogs, loadEngine, type VoipEngine, type WasmCall } from './wasm.js'
 import type {
 	CallLink,
@@ -126,8 +126,9 @@ export interface GroupCallNotice {
 
 export interface CallManagerOptions {
 	/**
-	 * Opens the link to WhatsApp's media relay. Defaults to node-datachannel (install it with
-	 * `npm i node-datachannel`); in a browser pass `createBrowserDatachannelDialer()`.
+	 * Opens the link to WhatsApp's media relay. Defaults to `createNodeDialer()`: plain UDP for a
+	 * session with an Android identity, node-datachannel for the others (install it with
+	 * `npm i node-datachannel`). In a browser pass `createBrowserDatachannelDialer()`.
 	 */
 	dialRelay?: RelayDialer
 }
@@ -180,7 +181,7 @@ export class CallManager extends EventEmitter {
 		createEngine?: (host: VoipHost) => VoipEngine
 	) {
 		super()
-		const host = createVoipHost(sock, options.dialRelay ?? createNodeDatachannelDialer())
+		const host = createVoipHost(sock, options.dialRelay ?? createNodeDialer())
 		const engine = createEngine
 			? Promise.resolve().then(() => createEngine(host))
 			: loadEngine().then(wasm => {

@@ -116,8 +116,8 @@ export type WASocketConnection = {
 	 * Links this device with a code typed on the phone instead of a QR code. Wait for the first `qr` in
 	 * `connection.update` before calling it; until then the socket isn't ready.
 	 *
-	 * @param phoneNumber - the account's number in international format, digits only
-	 * @param customPairingCode - your own code, exactly 8 characters; a random one is used by default
+	 * @param phoneNumber - the account's number in international format; anything but digits is ignored
+	 * @param customPairingCode - your own code, exactly 8 letters or digits; a random one is used by default
 	 * @returns the 8-character code to enter under Linked devices on the phone
 	 * @throws `Boom` when WhatsApp refuses the request, for example after too many attempts
 	 *

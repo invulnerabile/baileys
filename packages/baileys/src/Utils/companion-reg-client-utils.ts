@@ -62,19 +62,14 @@ const PAIRING_CODE_OS = ['Mac OS', 'Windows', 'Ubuntu']
 
 /**
  * The platform fields of a pairing code request. WhatsApp answers it with bad-request when the display
- * has a custom app name, so those fall back to `Chrome` and `Mac OS`. The linked device keeps the
- * configured name, which is sent separately in the registration.
+ * has a custom app name or `Android`, so those fall back to `Chrome` and `Mac OS`. The linked device
+ * keeps the configured name, which is sent separately in the registration.
  *
  * @param browser - the `browser` option
  * @returns the number, and the name the phone shows while linking
  */
 export const getPairingCodePlatform = (browser: WABrowserDescription): { id: string; display: string } => {
 	const [os, browserName] = browser
-	// [name, 'Android', ''] is the Android companion, not a web browser
-	if (browserName.toLowerCase().includes('android')) {
-		return { id: getCompanionPlatformId(browser), display: `${browserName} (${os})` }
-	}
-
 	const name =
 		browserName === 'Desktop' || Object.keys(BROWSER_TO_COMPANION_WEB_CLIENT).includes(browserName)
 			? browserName

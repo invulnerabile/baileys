@@ -444,6 +444,7 @@ export const makeMessagesSocket = (
 		recentMessageCache,
 		maxMsgRetryCount
 	} = config
+	const newMessageId = () => generateMessageIDV2(authState.creds.me?.id, config.browser)
 	/** the last recipients of each chat, so messages to the same people share one set */
 	const lastRecipients = new LRUCache<string, Set<string>>({ max: 256 })
 	const sock = makeNewsletterSocket(config)
@@ -1348,7 +1349,8 @@ export const makeMessagesSocket = (
 		const results = await Promise.allSettled(
 			targets.map(async target => {
 				const notice = generateWAMessageFromContent(target, generateStatusMentionMessage(statusKey, target), {
-					userJid
+					userJid,
+					messageId: newMessageId()
 				})
 				await relayInOrder(target, notice.message!, {
 					messageId: notice.key.id!,
@@ -1866,7 +1868,7 @@ export const makeMessagesSocket = (
 		// Copied here because patchMessageBeforeSending may change the message in place.
 		const promptSecret = invokedBotJid && message.messageContextInfo?.messageSecret?.slice()
 
-		msgId = msgId || generateMessageIDV2(meId)
+		msgId = msgId || newMessageId()
 		useUserDevicesCache = useUserDevicesCache !== false
 		useCachedGroupMetadata = useCachedGroupMetadata !== false && !isStatus
 
@@ -3152,7 +3154,7 @@ export const makeMessagesSocket = (
 			jid,
 			{ protocolMessage: { key: target, type: proto.Message.ProtocolMessage.Type.MESSAGE_UNSCHEDULE } },
 			{
-				messageId: generateMessageIDV2(authState.creds.me?.id),
+				messageId: newMessageId(),
 				additionalAttributes: { edit: '7' },
 				additionalNodes: [buildScheduledMessageMetaNode(revealKeyId)]
 			}
@@ -3690,7 +3692,7 @@ export const makeMessagesSocket = (
 				},
 				messageContextInfo: { messageSecret: bundleSecret }
 			},
-			{ userJid }
+			{ userJid, messageId: newMessageId() }
 		)
 		const sendNotice = options.sendNotice !== false
 		// WAWebSendHistoryBundleAction: the notice only follows an acknowledged bundle, so the
@@ -3716,7 +3718,7 @@ export const makeMessagesSocket = (
 		const notice = generateWAMessageFromContent(
 			groupJid,
 			{ messageHistoryNotice: { messageHistoryMetadata: metadata } },
-			{ userJid }
+			{ userJid, messageId: newMessageId() }
 		)
 		try {
 			// the notice is a sender-key group send, so it takes the group relay lock like any other
@@ -4306,7 +4308,7 @@ export const makeMessagesSocket = (
 					upload: waUploadToServer,
 					mediaCache,
 					options: config.options,
-					messageId: generateMessageIDV2(sock.user?.id),
+					messageId: newMessageId(),
 					...options
 				}
 				// Album children have always been sent without waiting for the album's acknowledgement.

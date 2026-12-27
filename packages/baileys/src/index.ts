@@ -7,10 +7,10 @@
  */
 import chalk from 'chalk'
 
-const ACCENT = chalk.hex('#b81414')
+const ACCENT = chalk.hex('#d8b4fe')
 
 if (process.env.NODE_ENV !== 'test' && process.env.SUPPRESS_BANNER !== 'true') {
-	console.log('\n' + ACCENT('@invulnerabile/baileys by Horus') + '\n')
+	console.log('\n' + ACCENT('@solaceproject/baileys by Horus') + '\n')
 }
 
 import makeWASocket from './Socket/index'

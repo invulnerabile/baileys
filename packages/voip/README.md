@@ -141,11 +141,7 @@ Calls use MLow, WhatsApp's own codec. Some clients send standard Opus instead, m
 
 ### Android logins
 
-A session that logs in with an Android identity gets relays without an `auth_token`, and the data channel dialers cannot reach them. Pass the UDP dialer, which talks to the relay the way the official mobile apps do and needs no `node-datachannel`:
-
-```ts
-createCallManager(sock, { dialRelay: createUdpDialer() })
-```
+A session that logs in with an Android identity gets relays without an `auth_token`, and the data channel dialers cannot reach them. In Node the default dialer notices and uses plain UDP, the way the official mobile apps do; that needs no `node-datachannel`. To always use it, pass `createUdpDialer()` as `dialRelay`.
 
 ### Browsers
 

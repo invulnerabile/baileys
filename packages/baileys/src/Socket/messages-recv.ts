@@ -3408,7 +3408,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						}
 
 						acked = true
-						await answerDecrypted(node, () =>
+						// Not awaited: on a slow network the write takes as long as the network does, and the app would
+						// get the message only after it. answerDecrypted handles its own errors.
+						void answerDecrypted(node, () =>
 							sendReceipt(
 								msg.key.remoteJid!,
 								participant!,

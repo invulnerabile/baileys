@@ -18,7 +18,7 @@ import {
 	readTcToken,
 	transferDevice,
 	type WASocket
-} from '@invulnerabile/baileys'
+} from '@solaceproject/baileys'
 import type { DeviceKeyPolicy, HostCallKeys, HostDeviceKey, RelayDialer, VoipHost } from './host.js'
 
 /** Most users in a group call, us included (WhatsApp's `group_call_max_participants`). */
@@ -58,6 +58,18 @@ const fitCallNode = (node: BinaryNode): BinaryNode => {
 
 const encodeCallNode = (node: BinaryNode) => encodeBinaryNode(fitCallNode(node))
 
+/** Stands in for the call key of a device that could not be keyed. It never leaves: see `sendNode`. */
+const UNKEYED = Buffer.from('baileys-voip: no key for this device')
+
+const isUnkeyedRekey = ({ content }: BinaryNode) =>
+	Array.isArray(content) &&
+	content.some(
+		({ tag, content }) =>
+			tag === 'enc_rekey' &&
+			Array.isArray(content) &&
+			content.some(({ tag, content }) => tag === 'enc' && content instanceof Uint8Array && UNKEYED.equals(content))
+	)
+
 export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost {
 	const { authState, signalRepository, ws } = sock
 	const { lidMapping } = signalRepository
@@ -78,14 +90,29 @@ export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost
 		]
 	}
 
-	const encryptCallKey = async (jid: string, data: Uint8Array) => {
+	/** One device whose prekeys cannot be had fails the whole request, so then each is asked for alone. */
+	const assertSessions = async (jids: string[], force = false) => {
 		try {
-			return await signalRepository.encryptMessage({ jid, data })
+			await sock.assertSessions(jids, force)
 		} catch {
-			// A stale session would end a group call for everyone, so build a new one and try once more.
-			await sock.assertSessions([jid], true)
-			return signalRepository.encryptMessage({ jid, data })
+			await Promise.allSettled(jids.map(async jid => sock.assertSessions([jid], force)))
 		}
+	}
+
+	/**
+	 * Encrypts the call key for every device at once: the engine sends no audio or video while a key
+	 * rotation is out, so the time this takes is a gap that everyone in the call hears.
+	 */
+	const encryptCallKey = async (jids: string[], data: Uint8Array) => {
+		const encrypt = (jid: string) => signalRepository.encryptMessage({ jid, data })
+		const results = await Promise.allSettled(jids.map(encrypt))
+		const stale = jids.filter((_, index) => results[index]!.status === 'rejected')
+		if (!stale.length) return results
+
+		// A stale session would end a group call for everyone, so build new ones and try once more.
+		const rebuilt = assertSessions(stale, true)
+		const retried = await Promise.allSettled(stale.map(jid => rebuilt.then(() => encrypt(jid))))
+		return results.map((result, index) => (result.status === 'rejected' ? retried.shift()! : results[index]!))
 	}
 
 	const encryptForDevices = async (
@@ -98,14 +125,18 @@ export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost
 		const ringDevices = [...new Set(devices)]
 		if (!ringDevices.length) throw new Error('No devices to key')
 
-		await sock.assertSessions(ringDevices)
+		await assertSessions(ringDevices)
 		const account = authState.creds.account
 		const deviceKeys: HostDeviceKey[] = []
+		const unkeyed: string[] = []
 		let requiresIdentity = false
 		// The Rust caller already wraps and pads the call key before handing us the plaintext.
-		for (const jid of ringDevices) {
+		const encrypted = await encryptCallKey(ringDevices, plaintext)
+		for (const [index, jid] of ringDevices.entries()) {
+			const result = encrypted[index]!
 			try {
-				const { type, ciphertext } = await encryptCallKey(jid, plaintext)
+				if (result.status === 'rejected') throw result.reason
+				const { type, ciphertext } = result.value
 				if (type === 'pkmsg') {
 					requiresIdentity = true
 					// A pkmsg is only accepted together with our device identity.
@@ -114,14 +145,20 @@ export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost
 
 				deviceKeys.push({ jid, type, ciphertext })
 			} catch (err) {
-				// A key rotation every connected device must get fails as a whole.
-				if (requireAll) throw err
+				unkeyed.push(jid)
 				sock.onUnexpectedError(err instanceof Error ? err : new Error(String(err)), 'encrypting a call key')
 			}
 		}
 
 		if (!deviceKeys.length) {
 			throw new Error(requiresIdentity && !account ? 'Missing call device identity' : 'No devices could be keyed')
+		}
+
+		// The engine ends the call for everyone unless a key rotation covers every connected device. One
+		// that cannot be keyed only has to miss our media, so it gets a stand-in that `sendNode` drops.
+		if (requireAll && unkeyed.length) {
+			for (const jid of unkeyed) deviceKeys.push({ jid, type: 'msg', ciphertext: UNKEYED })
+			deviceKeys.sort((a, b) => ringDevices.indexOf(a.jid) - ringDevices.indexOf(b.jid))
 		}
 
 		return {
@@ -222,7 +259,9 @@ export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost
 		issueToken: jid => issueTcTokenIfNeeded(sock, jid),
 
 		async sendNode(bytes) {
-			await sock.sendNode(await decodeBinaryNode(Buffer.from(bytes)))
+			const node = await decodeBinaryNode(Buffer.from(bytes))
+			if (isUnkeyedRekey(node)) return
+			await sock.sendNode(node)
 		},
 
 		watchAck(id) {

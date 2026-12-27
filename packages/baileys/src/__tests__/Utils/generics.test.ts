@@ -4,9 +4,12 @@ import {
 	BufferJSON,
 	fetchLatestBaileysVersion,
 	fetchLatestWaWebVersion,
+	generateMessageIDV2,
 	generateRegistrationId,
 	runDetached
 } from '../../Utils/generics'
+import { Browsers } from '../../Utils/browser-utils'
+import { getDevice } from '../../Utils/messages'
 
 const baileysVersion = DEFAULT_CONNECTION_CONFIG.version
 
@@ -320,5 +323,29 @@ describe('generateRegistrationId', () => {
 		expect(ids.filter(id => id > 255).length).toBeGreaterThan(SAMPLES * 0.9)
 		// Upper bits (8..13) should be exercised
 		expect(ids.some(id => (id & 0x2000) !== 0)).toBe(true)
+	})
+})
+
+describe('generateMessageIDV2', () => {
+	const me = '5511999999999:12@s.whatsapp.net'
+
+	it.each([
+		['no browser', undefined],
+		['a web browser', Browsers.macOS('Chrome')]
+	])('makes a WhatsApp Web ID for %s', (_name, browser) => {
+		const id = generateMessageIDV2(me, browser)
+		expect(id).toMatch(/^3EB0[0-9A-F]{18}$/)
+		expect(getDevice(id)).toBe('web')
+	})
+
+	it.each([me, undefined])('makes a WhatsApp Android ID for an Android device (user %p)', userId => {
+		const id = generateMessageIDV2(userId, Browsers.android('13'))
+		expect(id).toMatch(/^AC[0-9A-F]{30}$/)
+		expect(getDevice(id)).toBe('android')
+	})
+
+	it('never repeats an Android ID', () => {
+		const ids = Array.from({ length: 5000 }, () => generateMessageIDV2(me, Browsers.android('13')))
+		expect(new Set(ids).size).toBe(ids.length)
 	})
 })

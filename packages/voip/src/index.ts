@@ -81,6 +81,7 @@ export {
 } from './annexb.js'
 export { entersState } from './util.js'
 export { FRAME_MS, FRAME_SAMPLES, SAMPLE_RATE } from './audio.js'
+export { createNodeDialer } from './relay/auto.js'
 export { createNodeDatachannelDialer } from './relay/node.js'
 export { createBrowserDatachannelDialer } from './relay/browser.js'
 export { createUdpDialer } from './relay/udp.js'

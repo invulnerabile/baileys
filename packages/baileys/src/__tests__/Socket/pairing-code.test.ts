@@ -267,7 +267,8 @@ describe('requestPairingCode', () => {
 		[['Ubuntu', 'constructor', '22.04.4'], '1', 'Chrome (Ubuntu)'],
 		[['Windows', 'Firefox', '10.0.22631'], '3', 'Firefox (Windows)'],
 		[['Mac OS', 'Desktop', '14.4.1'], '7', 'Desktop (Mac OS)'],
-		[['Chrome', 'Android', ''], '9', 'Android (Chrome)']
+		[['iPad', 'IPAD', '1.0.0'], '1', 'Chrome (Mac OS)'],
+		[['13', 'Android', ''], '1', 'Chrome (Mac OS)']
 	])('asks for a code as %j with a platform WhatsApp accepts', async (browser, id, display) => {
 		let hello: BinaryNode | undefined
 		reply = request => {
@@ -281,6 +282,76 @@ describe('requestPairingCode', () => {
 			await sock.requestPairingCode('15550000001')
 			expect(getBinaryNodeChildString(hello, 'companion_platform_id')).toBe(id)
 			expect(getBinaryNodeChildString(hello, 'companion_platform_display')).toBe(display)
+		} finally {
+			await teardown()
+		}
+	})
+
+	it.each([
+		['a lowercase code', '15550000001', 'abcd1234'],
+		['a formatted number', '+1 (555) 000-0001', 'ABCD1234']
+	])('accepts %s', async (_label, phoneNumber, customCode) => {
+		let hello: BinaryNode | undefined
+		reply = request => {
+			if (!isCompanionHello(request)) return
+			hello = getBinaryNodeChild(request, 'link_code_companion_reg')
+			return { tag: 'iq', attrs: { id: request.attrs.id!, type: 'result', from: 's.whatsapp.net' } }
+		}
+
+		const { sock, teardown } = await setup()
+		try {
+			// the phone turns what is typed into uppercase, and the key is derived from that text
+			await expect(sock.requestPairingCode(phoneNumber, customCode)).resolves.toBe('ABCD1234')
+			expect(sock.authState.creds.pairingCode).toBe('ABCD1234')
+			expect(hello?.attrs.jid).toBe('15550000001@s.whatsapp.net')
+		} finally {
+			await teardown()
+		}
+	})
+
+	it.each([
+		['a symbol the phone drops', '15550000001', 'ABCD-123'],
+		['an empty code', '15550000001', ''],
+		['a number without digits', '+', 'ABCD1234']
+	])('rejects %s before asking WhatsApp', async (_label, phoneNumber, customCode) => {
+		const sent: BinaryNode[] = []
+		reply = request => {
+			sent.push(request)
+			return { tag: 'iq', attrs: { id: request.attrs.id!, type: 'result', from: 's.whatsapp.net' } }
+		}
+
+		const { sock, teardown } = await setup()
+		try {
+			await expect(sock.requestPairingCode(phoneNumber, customCode)).rejects.toThrow()
+			expect(sent.some(isCompanionHello)).toBe(false)
+			expect(sock.authState.creds.me).toBeUndefined()
+		} finally {
+			await teardown()
+		}
+	})
+
+	it.each([
+		{ label: 'forgets a code nobody entered', creds: { registered: false }, kept: false },
+		{ label: 'keeps a code waiting for pair-success', creds: { registered: true }, kept: true }
+	])('$label when the pairing attempt expires', async ({ creds, kept }) => {
+		const me = { id: '15550000001@s.whatsapp.net', name: '~' }
+		const { sock, teardown } = await setup({ ...creds, me, pairingCode: 'ABCD1234' }, { qrTimeout: 5 })
+		try {
+			const saved: unknown[] = []
+			sock.ev.on('creds.update', update => saved.push({ me: update.me, pairingCode: update.pairingCode }))
+			const savedAtClose = new Promise<unknown[]>(resolve =>
+				sock.ev.on('connection.update', ({ connection }) => {
+					if (connection === 'close') resolve([...saved])
+				})
+			)
+			sock.ws.emit('CB:iq,type:set,pair-device', {
+				tag: 'iq',
+				attrs: { id: 'pair', type: 'set', from: 's.whatsapp.net' },
+				content: [{ tag: 'pair-device', attrs: {}, content: [{ tag: 'ref', attrs: {}, content: Buffer.from('ref') }] }]
+			})
+			// saved before the close event, so the bot that reconnects doesn't find an account that isn't linked
+			expect(await savedAtClose).toEqual(kept ? [] : [{ me: undefined, pairingCode: undefined }])
+			expect(sock.authState.creds.me).toEqual(kept ? me : undefined)
 		} finally {
 			await teardown()
 		}

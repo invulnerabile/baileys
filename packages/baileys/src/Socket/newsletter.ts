@@ -181,7 +181,7 @@ export const makeNewsletterSocket = (config: SocketConfig) => {
 					...(reaction ? {} : { edit: '7' }),
 					type: 'reaction',
 					server_id: serverId,
-					id: generateMessageIDV2(sock.authState?.creds?.me?.id)
+					id: generateMessageIDV2(sock.authState?.creds?.me?.id, config.browser)
 				},
 				content: [
 					{

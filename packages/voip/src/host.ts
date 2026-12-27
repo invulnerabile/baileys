@@ -57,8 +57,9 @@ export interface VoipHost {
 	 *
 	 * With `skipUnverifiablePrekeys` (offers, the default) devices that fail to encrypt, or would need a
 	 * pkmsg without the device identity, are reported and skipped, and it throws only when no device
-	 * could be keyed. With `requireAll` (a group call's key rotation, which every connected device
-	 * must receive) any such device fails the whole request.
+	 * could be keyed. With `requireAll` (a group call's key rotation, where the engine ends the call
+	 * unless every device comes back) they are reported and come back with a stand-in key, whose
+	 * stanza `sendNode` must drop.
 	 */
 	encryptForDevices(devices: string[], plaintext: Uint8Array, policy?: DeviceKeyPolicy): Promise<HostCallKeys>
 	decrypt(from: string, type: 'pkmsg' | 'msg', ciphertext: Uint8Array): Promise<Uint8Array>

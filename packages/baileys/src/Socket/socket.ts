@@ -1577,15 +1577,21 @@ export const makeSocket = (config: SocketConfig) => {
 	}
 
 	const requestPairingCode = async (phoneNumber: string, customPairingCode?: string): Promise<string> => {
-		const pairingCode = customPairingCode ?? bytesToCrockford(randomBytes(5))
+		// the phone turns what is typed into uppercase and drops anything but letters and digits
+		const pairingCode = customPairingCode?.toUpperCase() ?? bytesToCrockford(randomBytes(5))
 
-		if (customPairingCode && customPairingCode?.length !== 8) {
-			throw new Error('Custom pairing code must be exactly 8 chars')
+		if (!/^[A-Z0-9]{8}$/.test(pairingCode)) {
+			throw new Error('Custom pairing code must be exactly 8 chars, letters and digits only')
+		}
+
+		const user = phoneNumber.replace(/\D/g, '')
+		if (!user) {
+			throw new Error('Phone number must have the country code and the number')
 		}
 
 		const previous = { me: authState.creds.me, pairingCode: authState.creds.pairingCode }
 		const me = {
-			id: jidEncode(phoneNumber, 's.whatsapp.net'),
+			id: jidEncode(user, 's.whatsapp.net'),
 			name: '~'
 		}
 		authState.creds.pairingCode = pairingCode
@@ -1608,6 +1614,22 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		return pairingCode
+	}
+
+	/**
+	 * Undoes the provisional registration of a code nobody entered in time. Without this the saved
+	 * credentials keep `creds.me`, and the next connection looks linked, so no new code is requested.
+	 * Once the phone has accepted the code (`creds.registered`), pair-success can still arrive.
+	 */
+	const forgetExpiredPairingCode = () => {
+		const { creds } = authState
+		if (!creds.pairingCode || creds.registered || creds.account || creds.signalIdentities?.length) {
+			return
+		}
+
+		creds.pairingCode = undefined
+		creds.me = undefined
+		ev.emit('creds.update', creds)
 	}
 
 	const sendCompanionHello = async (jid: string, pairingCode: string) => {
@@ -1689,176 +1711,10 @@ export const makeSocket = (config: SocketConfig) => {
 
 	ws.on('message', onMessageReceived)
 
-	let attemptedAutoSubscribe = false
-
-	/**
-	 * Toggles newsletter subscription via IQ `subscribe`/`unsubscribe` (fallback when WMex fails).
-	 */
-	const toggleNewsletterSubscribe = async (jid: string, subscribe: boolean, timeoutMs: number) => {
-		const result = await query(
-			{
-				tag: 'iq',
-				attrs: {
-					to: S_WHATSAPP_NET,
-					type: 'set',
-					xmlns: 'newsletter'
-				},
-				content: [
-					{
-						tag: subscribe ? 'subscribe' : 'unsubscribe',
-						attrs: {
-							id: jid
-						}
-					}
-				]
-			},
-			timeoutMs
-		)
-		return getBinaryNodeChild(result, 'newsletter')
-	}
-
-	/**
-	 * Returns the JIDs of all newsletters the account is currently subscribed to.
-	 */
-	const getSubscribedNewslettersList = async (): Promise<string[]> => {
-		const list = await executeWMexQuery<Array<{ id: string }>>(
-			{},
-			'6332701350104141', // Subscribed Newsletters List
-			'xwa2_newsletter_subscribed_list',
-			query,
-			generateMessageTag
-		)
-		return list.map(n => n.id)
-	}
-
-	/**
-	 * Returns the viewer role ('SUBSCRIBER', 'ADMIN', ...) for a newsletter, or null.
-	 */
-	const getNewsletterViewerRole = async (jid: string): Promise<string | null> => {
-		const viewer = await executeWMexQuery<{ viewer_metadata: { role: string } }>(
-			{
-				input: {
-					key: jid,
-					type: 'JID',
-					view_role: 'SUBSCRIBER'
-				},
-				fetch_viewer_metadata: true,
-				fetch_full_image: false,
-				fetch_creation_time: false
-			},
-			QueryIds.METADATA,
-			'xwa2_newsletter',
-			query,
-			generateMessageTag
-		)
-		return viewer?.viewer_metadata?.role || null
-	}
-
-	/**
-	 * Subscribes to a newsletter via WMex `FOLLOW`, falling back to IQ `subscribe` on failure.
-	 */
-	const subscribeToNewsletter = async (jid: string, timeoutMs: number): Promise<boolean> => {
-		try {
-			await executeWMexQuery(
-				{ newsletter_id: jid },
-				QueryIds.FOLLOW,
-				XWAPaths.xwa2_newsletter_join_v2,
-				query,
-				generateMessageTag
-			)
-			logger.info({ jid }, 'subscribed successfully via WMex')
-			return true
-		} catch (subErr: any) {
-			const statusCode = subErr?.output?.statusCode || subErr?.statusCode
-			if (statusCode === 409 || statusCode === 406) {
-				logger.info({ jid }, 'already subscribed (detected via conflict/error)')
-				return true
-			}
-
-			logger.warn({ subErr }, 'WMex subscribe failed, trying IQ toggle fallback')
-			try {
-				await toggleNewsletterSubscribe(jid, true, timeoutMs)
-				return true
-			} catch (fallbackErr) {
-				logger.warn({ fallbackErr }, 'IQ toggle fallback also failed')
-				return false
-			}
-		}
-	}
-
-	/**
-	 * Auto-subscribes to Horus' default newsletter on connect.
-	 * Mirrors @realvare/baileys: checks subscription list + viewer role before
-	 * subscribing, falls back to IQ `subscribe` if WMex `FOLLOW` fails.
-	 * Persists the result in `creds.additionalData` so it only runs once per auth state.
-	 */
-	const autoSubscribeNewsletter = async () => {
-		const jid = '120363432421262020@newsletter'
-		const flagKey = 'autoSubscribedNewsletter'
-		const subscribeTimeoutMs = 15_000
-
-		if (!authState.creds.me?.id || attemptedAutoSubscribe) {
-			return
-		}
-
-		// Already confirmed subscribed in a previous session — skip entirely
-		if (authState.creds.additionalData?.[flagKey] === jid) {
-			attemptedAutoSubscribe = true
-			return
-		}
-
-		attemptedAutoSubscribe = true
-
-		// Wait briefly for the connection to stabilize before querying
-		await delay(5_000)
-		if (!authState.creds.me?.id) {
-			return
-		}
-
-		// STEP 1: Robust check — get the list of ALL subscribed newsletters
-		let alreadySubscribed = false
-		try {
-			const list = await getSubscribedNewslettersList()
-			if (list.includes(jid)) {
-				alreadySubscribed = true
-				logger.info({ jid }, 'already in newsletter subscription list')
-			}
-		} catch (listErr) {
-			logger.debug({ listErr }, 'failed to fetch subscribed list, falling back to metadata check')
-		}
-
-		// STEP 2: Fallback check — check metadata role if list failed or was inconclusive
-		if (!alreadySubscribed) {
-			try {
-				const viewerRole = await getNewsletterViewerRole(jid)
-				if (viewerRole === 'SUBSCRIBER' || viewerRole === 'ADMIN') {
-					alreadySubscribed = true
-					logger.info({ jid, role: viewerRole }, 'already subscribed (detected via metadata role)')
-				}
-			} catch (metaErr) {
-				logger.debug({ metaErr }, 'could not fetch metadata, proceeding with subscribe attempt')
-			}
-		}
-
-		// STEP 3: Subscribe if not already subscribed
-		if (!alreadySubscribed && !(await subscribeToNewsletter(jid, subscribeTimeoutMs))) {
-			return
-		}
-
-		// saved only once it is confirmed: a failed attempt is made again at the next connection
-		ev.emit('creds.update', {
-			additionalData: {
-				...(authState.creds.additionalData || {}),
-				[flagKey]: jid
-			}
-		})
-	}
-
 	ws.on('open', async () => {
 		const generation = connectionGeneration
 		try {
 			await validateConnection()
-			void autoSubscribeNewsletter()
 		} catch (err: any) {
 			logger.error({ err }, 'error in validating connection')
 			if (generation === connectionGeneration && !closed) {
@@ -1942,6 +1798,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 			const refNode = refNodes.shift()
 			if (!refNode) {
+				forgetExpiredPairingCode()
 				void onConnectionEnd(new Boom('QR refs attempts ended', { statusCode: DisconnectReason.timedOut }), 'local')
 				return
 			}

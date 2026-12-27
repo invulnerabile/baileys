@@ -10,12 +10,20 @@ import type {
 	ConnectionState,
 	CoreEventMap,
 	HttpRequestOptions,
+	WABrowserDescription,
 	WACallUpdateType,
 	WAMessageKey,
 	WAVersion
 } from '../Types'
 import { DisconnectReason } from '../Types'
-import { type BinaryNode, getAllBinaryNodeChildren, getBinaryNodeChild, jidDecode } from '../WABinary'
+import {
+	type BinaryNode,
+	getAllBinaryNodeChildren,
+	getBinaryNodeChild,
+	jidDecode,
+	jidNormalizedUser
+} from '../WABinary'
+import { isAndroidBrowser } from './browser-utils'
 import { sha256 } from './crypto'
 import { requestWaWebVersion } from './wa-web-version'
 
@@ -286,15 +294,30 @@ export async function promiseTimeout<T>(
 	return p as Promise<T>
 }
 
+// The same steps as WhatsApp for Android: MD5 of the time, the user and 16 random bytes, with the first byte
+// replaced by 0xAC. WhatsApp Business puts 0xA5 there, and other clients tell the sender's app from this byte.
+const generateAndroidMessageID = (userId?: string): string => {
+	const time = Buffer.alloc(8)
+	time.writeBigUInt64BE(BigInt(Date.now()))
+	const id = createHash('md5').update(time).update(jidNormalizedUser(userId)).update(randomBytes(16)).digest()
+	id[0] = 0xac
+	return id.toString('hex').toUpperCase()
+}
+
 // inspired from whatsmeow code
 // https://github.com/tulir/whatsmeow/blob/64bc969fbe78d31ae0dd443b8d4c80a5d026d07a/send.go#L42
 /**
- * Makes an ID for a message, the way WhatsApp Web does.
+ * Makes an ID for a message, the way WhatsApp Web does, or WhatsApp for Android when `browser` is an Android device.
  *
  * @param userId - your own JID, which makes the ID more unique
- * @returns the ID, starting with `3EB0`
+ * @param browser - the socket's `browser` option, so the ID matches the app the device is linked as
+ * @returns the ID: `3EB0` and 18 characters, or `AC` and 30 characters for Android
  */
-export const generateMessageIDV2 = (userId?: string): string => {
+export const generateMessageIDV2 = (userId?: string, browser?: WABrowserDescription): string => {
+	if (isAndroidBrowser(browser)) {
+		return generateAndroidMessageID(userId)
+	}
+
 	const data = Buffer.alloc(8 + 20 + 16)
 	data.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 1000)))
 

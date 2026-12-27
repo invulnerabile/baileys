@@ -57,4 +57,4 @@ The fixes of `@whiskeysockets/baileys` 7.3.1:
 
 ## 1.0.0 (2026-12-24)
 
-First release, based on `@whiskeysockets/baileys` 7.2.2. Adds `ghost`, `hidetag`, `perMember`, `resolveJid()`, `bottomSheet`, short buttons, `richResponse`, `typingMs`, and calls under `@invulnerabile/baileys/voip`.
+First release, based on `@whiskeysockets/baileys` 7.2.2. Adds `ghost`, `hidetag`, `perMember`, `resolveJid()`, `bottomSheet`, short buttons, `richResponse`, `typingMs`, and calls under `@solaceproject/baileys/voip`.

@@ -1,6 +1,6 @@
 import { platform, release } from 'os'
 import { proto } from 'protococktail'
-import type { BrowsersMap } from '../Types'
+import type { BrowsersMap, WABrowserDescription } from '../Types'
 
 const PLATFORM_MAP = {
 	aix: 'AIX',
@@ -37,3 +37,10 @@ export const getPlatformId = (browser: string) => {
 	const platformType = proto.DeviceProps.PlatformType[browser.toUpperCase() as any]
 	return platformType ? platformType.toString() : '1' //chrome
 }
+
+/**
+ * Tells whether a `browser` option links the device as an Android phone.
+ *
+ * @param browser - the option's value
+ */
+export const isAndroidBrowser = (browser?: WABrowserDescription) => !!browser?.[1]?.toLowerCase().includes('android')

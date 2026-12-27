@@ -46,6 +46,15 @@ describe('newsletterReactMessage', () => {
 		})
 	})
 
+	it('uses an Android message ID when linked as Android', async () => {
+		query.mockResolvedValueOnce({ tag: 'ack', attrs: { from: channel, class: 'message', t: '1700000000' } })
+
+		const android = makeNewsletterSocket({ browser: ['13', 'Android', ''] } as unknown as SocketConfig)
+		await android.newsletterReactMessage(channel, '123', '👍')
+
+		expect(query.mock.calls[0]![0].attrs.id).toMatch(/^AC[0-9A-F]{30}$/)
+	})
+
 	it.each([undefined, ''])('sends edit="7" and an empty reaction node when revoking (%p)', async reaction => {
 		query.mockResolvedValueOnce({ tag: 'ack', attrs: { from: channel, class: 'message', t: '1700000000' } })
 

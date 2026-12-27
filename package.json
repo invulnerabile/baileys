@@ -9,15 +9,15 @@
   },
   "license": "Apache-2.0",
   "scripts": {
-    "api-gate": "pnpm --filter @invulnerabile/baileys api-gate",
-    "build": "pnpm --filter @invulnerabile/baileys build",
+    "api-gate": "pnpm --filter @solaceproject/baileys api-gate",
+    "build": "pnpm --filter @solaceproject/baileys build",
     "build:core": "pnpm --filter baileys-core build",
-    "test": "pnpm --filter @invulnerabile/baileys test",
-    "test:e2e": "pnpm --filter @invulnerabile/baileys test:e2e",
-    "lint": "pnpm --filter @invulnerabile/baileys lint",
-    "lint:fix": "pnpm --filter @invulnerabile/baileys lint:fix",
-    "format": "pnpm --filter @invulnerabile/baileys format",
-    "example": "pnpm --filter @invulnerabile/baileys example",
+    "test": "pnpm --filter @solaceproject/baileys test",
+    "test:e2e": "pnpm --filter @solaceproject/baileys test:e2e",
+    "lint": "pnpm --filter @solaceproject/baileys lint",
+    "lint:fix": "pnpm --filter @solaceproject/baileys lint:fix",
+    "format": "pnpm --filter @solaceproject/baileys format",
+    "example": "pnpm --filter @solaceproject/baileys example",
     "postinstall": "node packages/core/scripts/fetch-prebuilt.mjs"
   },
   "pnpm": {
