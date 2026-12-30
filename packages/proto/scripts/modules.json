@@ -27,6 +27,12 @@
 		"WAWebProtobufsUserPassword.pb",
 		"WAWebProtobufsVnameCert.pb",
 		"WAWebProtobufsWa6.pb",
-		"WAWebProtobufsWeb.pb"
+		"WAWebProtobufsWeb.pb",
+		"WAFingerprint.pb",
+		"WAWebProtobufsGroupEncKey.pb",
+		"WAWebProtobufsGroupHistory.pb",
+		"WAWebProtobufsGroupMembershipForm.pb",
+		"WAWebProtobufsGroupMembershipFormSubmission.pb",
+		"WAWebProtobufsRoutingInfo.pb"
 	]
 }

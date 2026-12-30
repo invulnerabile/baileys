@@ -105,6 +105,21 @@ describe('call stanzas', () => {
 		await client.teardown()
 	})
 
+	it('tells a voice chat, a call you can join and why it does not ring', async () => {
+		const offer = (attrs: BinaryNode['attrs'], content?: BinaryNode[]) =>
+			client.receive(
+				callStanza({ tag: 'offer', attrs: { 'group-jid': GROUP_JID, ...attrs }, content }, { t: '1700000000' })
+			)
+		expect(
+			await offer({ lightweight: '1', joinable: '1' }, [{ tag: 'silence', attrs: { reason: 'privacy' } }])
+		).toMatchObject({ isVoiceChat: true, joinable: true, silenceReason: 'privacy' })
+		const ended = await offer({ 'call-id': 'other', is_call_ended: '1' })
+		expect(ended).toMatchObject({ isEnded: true })
+		expect(ended).not.toHaveProperty('isVoiceChat')
+		const terminate = callStanza({ tag: 'terminate', attrs: {} }, { t: '1700000001' })
+		expect(await client.receive(terminate)).toMatchObject({ isVoiceChat: true, groupJid: GROUP_JID })
+	})
+
 	it('keeps the group JID and video flag through timeout and terminate', async () => {
 		const attrs = { from: GROUP_JID, t: '1700000000' }
 		await client.receive(

@@ -2,6 +2,13 @@ import type * as Glue from '../pkg/baileys_voip.js'
 
 export type WasmCall = Glue.VoipCall
 export type VoipEngine = Glue.VoipEngine
+/**
+ * How the audio we send is coded in a call that negotiated MLow, WhatsApp's speech codec:
+ * - `voice`: MLow at 20 kbps with silence detection, like WhatsApp's own clients
+ * - `music`: MLow at 30 kbps without silence detection
+ * - `opus`: Opus CELT at 64 kbps in MLow's escape, much closer to the source
+ */
+export type AudioMode = 'voice' | 'music' | 'opus'
 /** The generated bindings, once `loadEngine()` initialised them. */
 export type WasmModule = typeof Glue
 

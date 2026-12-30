@@ -94,6 +94,18 @@ test('VideoKeyframeNeeded asks the subscribed player for an IDR, and starting vi
 	assert.equal(video.keyframes(), 2)
 })
 
+test('the video loss others report reaches the subscribed player', async () => {
+	const { call, wasm } = createCall('outgoing')
+	const losses: number[] = []
+	const video = fakeVideoPlayer()
+	video.player.reportLoss = fraction => void losses.push(fraction)
+	call.subscribe(video.player)
+	wasm.events.push({ type: 'rtcp', senderSsrc: 1, packetTypes: [201], videoLoss: 0.25 })
+	wasm.events.push({ type: 'rtcp', senderSsrc: 1, packetTypes: [206] })
+	await flush()
+	assert.deepEqual(losses, [0.25])
+})
+
 test('a peer upgrade request is surfaced and acceptVideo() answers it', async () => {
 	const { call, wasm } = createCall('incoming')
 	const requests: string[] = []

@@ -1,8 +1,15 @@
 import { Boom } from '@hapi/boom'
 import { randomBytes } from 'crypto'
 import { proto } from 'protococktail'
-import type { EventEditOptions, EventResponseOptions, PollVoteOptions, WAMessageKey } from '../Types'
-import { type BinaryNodeAttributes, jidNormalizedUser } from '../WABinary'
+import type {
+	CommentOptions,
+	EventEditOptions,
+	EventResponseOptions,
+	PollEditOptions,
+	PollVoteOptions,
+	WAMessageKey
+} from '../Types'
+import { type BinaryNodeAttributes, isLidUser, jidNormalizedUser } from '../WABinary'
 import { sha256 } from './crypto'
 import { SECRET_ENC_TYPE } from './message-addon'
 import { type AddonJidPair, type AddonUseCase, messageSecretCrypto } from './message-secret-crypto'
@@ -205,8 +212,118 @@ export const buildEventEditMessage = (
 	}
 }
 
+/** Whether `kept` is `all` with some entries taken out, in the same order (WAWebPollOriginalOptions.isSubsequence) */
+const isSubsequence = (kept: string[], all: string[]) => {
+	let next = 0
+	for (const name of all) if (name === kept[next]) next++
+	return next === kept.length
+}
+
 /**
- * The `<meta>` attributes of a vote, event, event answer, event edit, poll edit or event invite. Read from the message
+ * Builds an encrypted change to a poll. `sendMessage()` with `pollEdit` does this for you, and finds the poll, the
+ * secret and the JIDs.
+ *
+ * @param edit - the poll and what to change
+ * @param original - the poll as it was sent
+ * @param messageSecret - the poll's `messageContextInfo.messageSecret`
+ * @param jids - who made the poll, twice: only they can change it
+ * @returns the message content
+ * @throws `Boom` 400 if WhatsApp would ignore the change
+ */
+export const buildPollEditMessage = (
+	edit: Pick<PollEditOptions, 'key' | 'name' | 'options'>,
+	original: proto.Message.IPollCreationMessage,
+	messageSecret: Uint8Array,
+	jids: AddonJidPair
+): proto.IMessage => {
+	const invalid = (message: string) => new Boom(message, { statusCode: 400 })
+	const name = (edit.name ?? original.name ?? '').trim()
+	if (!name || name.length > 255) throw invalid('pollEdit.name must have 1 to 255 characters')
+	if (original.pollContentType === proto.Message.PollContentType.IMAGE) {
+		throw invalid('A poll with images cannot be changed')
+	}
+
+	const all = (original.options ?? []).map(option => option.optionName ?? '')
+	const kept = edit.options ?? all
+	if (kept.length < 2) throw invalid('pollEdit.options must keep at least 2 options')
+	if (!isSubsequence(kept, all)) {
+		throw invalid('pollEdit.options can only leave options out, in the order of the poll')
+	}
+
+	if (name === original.name && kept.length === all.length) throw invalid('pollEdit changes nothing')
+
+	// each name was found in order, so the options keep the fields they were sent with
+	let next = 0
+	const options = (original.options ?? []).filter(option => option.optionName === kept[next] && ++next > 0)
+	const poll: proto.Message.IPollCreationMessage = { ...original, name, options }
+	delete poll.contextInfo
+	delete poll.correctAnswer
+	delete poll.encKey
+	const wireKey = toWireKey(edit.key)
+	const isV6 = !!(original.endTime || original.hideParticipantName || original.allowAddOption)
+	const plaintext = proto.Message.encode({
+		protocolMessage: {
+			key: wireKey,
+			type: proto.Message.ProtocolMessage.Type.MESSAGE_EDIT,
+			timestampMs: Date.now(),
+			editedMessage: isV6 ? { pollCreationMessageV6: poll } : { pollCreationMessageV3: poll }
+		}
+	}).finish()
+
+	return {
+		secretEncryptedMessage: {
+			targetMessageKey: wireKey,
+			...encryptAddon(plaintext, edit.key, messageSecret, jids, 'Poll Edit'),
+			secretEncType: proto.Message.SecretEncryptedMessage.SecretEncType.POLL_EDIT
+		},
+		messageContextInfo: { messageSecret: randomBytes(32) }
+	}
+}
+
+/** Reactions to a comment use its own secret, which only travels inside the encrypted part */
+const createCommentContent = (text: string): proto.IMessage => ({
+	conversation: text,
+	messageContextInfo: { messageSecret: randomBytes(32) }
+})
+
+/**
+ * Builds an encrypted comment on a post of an announcement group. `sendMessage()` with `comment` does this for you,
+ * and finds the secret and the JIDs.
+ *
+ * @param comment - the post and the text of the comment
+ * @param messageSecret - the post's `messageContextInfo.messageSecret`
+ * @param jids - the LIDs of who wrote the post, and of who comments
+ * @param content - what gets encrypted. By default the text, with a new secret for reactions to the comment
+ * @returns the message content
+ * @throws `Boom` 400 if the comment has no text, or the author of the post has no LID
+ */
+export const buildCommentMessage = (
+	{ key, text }: CommentOptions,
+	messageSecret: Uint8Array,
+	jids: AddonJidPair,
+	content: proto.IMessage = createCommentContent(text)
+): proto.IMessage => {
+	if (typeof content.conversation !== 'string' || !content.conversation.trim()) {
+		throw new Boom('comment requires a text', { statusCode: 400 })
+	}
+
+	// WAWebE2EProtoUtils.extractCommentTargetIdAndSenderLid: a comment names both people by LID
+	if (!isLidUser(jids.originalSender) || !isLidUser(jids.addonSender)) {
+		throw new Boom('comment needs the LID of the author of the post; pass it as key.participant', { statusCode: 400 })
+	}
+
+	const plaintext = proto.Message.encode(content).finish()
+	return {
+		encCommentMessage: {
+			// the author is always named, so the stanza of a resend can name them too
+			targetMessageKey: toWireKey({ ...key, participant: jidNormalizedUser(jids.originalSender) }),
+			...encryptAddon(plaintext, key, messageSecret, jids, 'Enc Comment')
+		}
+	}
+}
+
+/**
+ * The `<meta>` attributes of a vote, comment, event, event answer, event edit, poll edit or event invite. Read from the message
  * itself, so a retry that resends the stored message is marked like the first send.
  *
  * @param message - the message
@@ -225,6 +342,12 @@ export const getAddonMetaAttrs = (message: proto.IMessage | null | undefined): B
 
 	if (content?.encEventResponseMessage) {
 		return { event_type: 'response' }
+	}
+
+	const commentTarget = content?.encCommentMessage?.targetMessageKey
+	if (commentTarget?.id && isLidUser(commentTarget.participant ?? undefined)) {
+		// the thread is only named together with the LID of its author
+		return { thread_msg_id: commentTarget.id, thread_msg_sender_jid: commentTarget.participant! }
 	}
 
 	if (Number(content?.secretEncryptedMessage?.secretEncType) === SECRET_ENC_TYPE.EVENT_EDIT) {

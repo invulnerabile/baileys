@@ -194,4 +194,6 @@ export type CallEngineEvent =
 	| { type: 'reaction'; participant: string; device: string; pid?: number; emoji?: string; removed: boolean }
 	| { type: 'audioSilent'; silentForMs: number; rtpReceived: number; framesProduced: number; reason: string }
 	| { type: 'audioStalled'; silentForMs: number }
+	/** RTCP from the other side. `videoLoss` is the share (0 to 1) of our video it lost since its last report. */
+	| { type: 'rtcp'; senderSsrc: number; packetTypes: number[]; videoLoss?: number }
 	| { type: string; [key: string]: unknown }

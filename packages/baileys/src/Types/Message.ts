@@ -3,6 +3,7 @@ import type { Readable } from 'stream'
 import type { URL } from 'url'
 import type { MediaType } from '../Defaults'
 import type { BinaryNode } from '../WABinary'
+import type { ChatThemeOptions } from './ChatTheme'
 import type { GroupMetadata, GroupParticipant } from './GroupMetadata'
 import type {
 	InteractiveMessageOptions,
@@ -12,6 +13,7 @@ import type {
 	TemplateOptions
 } from './Interactive'
 import type { WAMessageAssociationType } from './MessageAssociation'
+import type { ReactionContent } from './Reaction'
 import type { RichResponseOptions } from './RichResponse'
 import type { CacheStore, HttpRequestOptions } from './Socket'
 
@@ -64,6 +66,13 @@ export type WAMessage = proto.IWebMessageInfo & {
 	 * `isGroupStatusMessage` also checks the `groupStatusMessageV2` wrapper.
 	 */
 	isGroupStatus?: boolean
+	/** Set on a deletion that WhatsApp's server marked as one by a group admin. Without it, only the author can delete. */
+	isAdminRevoke?: boolean
+	/**
+	 * When the message was edited, in milliseconds. Set on the `messages.update` of an edit, next to
+	 * `messageTimestamp`, which has the same time in seconds. `applyMessageEdit` uses it to put edits in order.
+	 */
+	editTimestampMs?: number
 	/** An option added to a poll (emitted on `messages.update`, or imported from a group history bundle). */
 	pollAddOption?: PollAddOptionMessage
 }
@@ -193,6 +202,7 @@ export type MessageReceiptType =
 	| 'sender'
 	| 'inactive'
 	| 'played'
+	| 'played-self'
 	| undefined
 
 /** Where to upload files, and permission to do so. */
@@ -237,27 +247,83 @@ type Mentionable = {
 	/** Mentions everyone in the group. */
 	mentionAll?: boolean
 	/**
-	 * in a group, mention these members (their id, lid and phone number jid) without `@` in the text:
+	 * In a group, mentions these members (their id, lid and phone number jid) without `@` in the text:
 	 * they are notified, and no tag is shown. `true` is every member, like `'all'`
 	 */
-	hidetag?: boolean | GroupTarget | GroupTarget[]
-	/**
-	 * in a group, only these members (and you) receive the message. It is refused when none of them is in
-	 * the group, and outside groups: it is never sent to everyone by mistake
-	 */
-	ghost?: GroupTarget | GroupTarget[]
+	hidetag?: boolean | GroupTargets
 	/** groups mentioned in the text, which has `@<group id>` where each is shown */
 	groupMentions?: GroupMention[]
 }
 
-/**
- * Members of a group: `'all'`, `'admin'` (the group admins), `'owner'` (the `owners` of the socket config
- * who are in the group), or the jid of a member, as a phone number or LID
- * With `!` before it a target is left out: `['!<jid>']` is everyone but that member, `['admin', '!<jid>']`
- * the admins but one. A `ghost` with a jid to leave out that is not in the group is refused
- */
-export type GroupTarget = 'all' | 'admin' | 'owner' | (string & {})
+/** A member of a group, as `hidetag`, `ghost` and `perMember` give it to your functions. */
+export type GroupMember = GroupParticipant & {
+	/** Whether they are an admin, creator included. */
+	isAdmin: boolean
+	/** Whether they are one of the `owners` of the socket config. */
+	isOwner: boolean
+	/** The JID to mention them with: their phone number when it is known, or their LID. */
+	jid: string
+	/** `@` and the digits of `jid`, to write in the text. */
+	tag: string
+}
 
+/**
+ * Members of a group:
+ * - `'all'`, `'admin'` (the group admins) or `'owner'` (the `owners` of the socket config who are in the group)
+ * - a member, by JID (phone number or LID) or by phone number alone
+ * - `!` before any of these leaves it out: `'!admin'` is everyone who isn't an admin
+ * - a function that says yes or no for each member
+ */
+export type GroupTarget =
+	| 'all'
+	| 'admin'
+	| 'owner'
+	| (string & {})
+	| ((member: GroupMember) => boolean | Promise<boolean>)
+
+/** One target, or several: `['admin', '!<jid>']` is the admins but one. */
+export type GroupTargets = GroupTarget | GroupTarget[]
+
+/** Who receives a ghost message: the targets, or the targets and when to show it to the others too. */
+export type GhostAudience =
+	| GroupTargets
+	| {
+			/** The members who receive it. */
+			to: GroupTargets
+			/** Shows it to the other members too after this many milliseconds. Lost if the process stops before. */
+			revealAfterMs?: number
+	  }
+
+/** What one member gets: their version, nothing at all with `false`, or the message as sent with `undefined` or `null`. */
+export type MemberVersion<Version> = Version | false | null | undefined
+
+/**
+ * A version of a group message for each member:
+ * - a function, called once per member
+ * - an object from targets to versions, such as `{ admin: 'Hello, boss' }`. The first target that matches is used
+ */
+export type PerMember<Version> =
+	| ((member: GroupMember) => MemberVersion<Version> | Promise<MemberVersion<Version>>)
+	| { [target: string]: MemberVersion<Version> }
+
+/** Who reads a group message, and what. */
+export type GroupAudience = {
+	/**
+	 * In a group, only these members (and you) receive the message. It is refused when none of them is in
+	 * the group, when a member to leave out isn't found, and outside groups: it never goes to everyone by mistake
+	 */
+	ghost?: GhostAudience
+	/**
+	 * In a group, what each member reads instead of this message. A string is this message with another
+	 * text or caption, and mentions the member if it has their `tag`. All versions have the same message ID, and must
+	 * be the same kind of message.
+	 * This message is what you see, and what a member gets when their version is no longer in memory
+	 * (a resend asked after a restart). Each device gets its own copy: a large group costs more than a normal send.
+	 */
+	perMember?: PerMember<AnyMessageContent | string>
+}
+
+/** A group that is mentioned in a text. */
 export type GroupMention = {
 	/** `<group id>@g.us` */
 	groupJid: string
@@ -267,6 +333,11 @@ export type GroupMention = {
 type Contextable = {
 	/** Extra fields for the message's {@link WAContextInfo}. They are merged with the ones Baileys sets. */
 	contextInfo?: proto.IContextInfo
+	/**
+	 * Tells WhatsApp that people may leave several reactions on this message (`canReceiveMultiReact`). WhatsApp uses it
+	 * for statuses and still keeps it switched off for most accounts: elsewhere the app may ignore it.
+	 */
+	multiReact?: boolean
 }
 type ViewOnce = {
 	/** Sends the image, video or voice note so it can be opened once. */
@@ -290,7 +361,7 @@ export type PollMessageOptions = {
 	name: string
 	/** How many options people can pick. `0`, the default, means any number. A quiz always uses `1`. */
 	selectableCount?: number
-	/** The options. */
+	/** The options. WhatsApp shows 2 to 12 different ones. `validatePoll` checks a poll against the limits. */
 	values: string[]
 	/**
 	 * Turns the poll into a quiz: the option that is right, written exactly as in `values`.
@@ -320,6 +391,14 @@ export type PollMessageOptions = {
 	 * Emits `pollCreationMessageV6` (unless `toAnnouncementGroup` is set).
 	 */
 	hideParticipantName?: boolean
+}
+
+/** Something in a poll or event that the WhatsApp apps may not accept. */
+export type ContentProblem = {
+	/** The field with the problem, for example `'name'` or `'values[2]'`. */
+	field: string
+	/** What is wrong with it. */
+	problem: string
 }
 
 /** An option to add to a poll. */
@@ -359,7 +438,7 @@ export type EventResponseOptions = {
 
 /** An event people can answer in the chat. */
 export type EventMessageOptions = {
-	/** The event's name. */
+	/** The event's name, up to 100 characters. `validateEvent` checks an event against the limits of WhatsApp. */
 	name: string
 	/** The event's description. */
 	description?: string
@@ -383,6 +462,57 @@ export type EventMessageOptions = {
 	messageSecret?: Uint8Array<ArrayBufferLike>
 }
 
+/**
+ * A change to a poll you made. WhatsApp accepts it for about 15 minutes, only from who made the poll, and not in
+ * channels or for polls with images. Votes stay.
+ */
+export type PollEditOptions = {
+	/** The key of the poll. */
+	key: WAMessageKey
+	/** The new question. The same as before when missing. */
+	name?: string
+	/** The options to keep, in the same order: WhatsApp lets you remove options, not add or rename them. At least 2. */
+	options?: string[]
+	/** The poll as it was sent. By default Baileys reads it with `getMessage`. */
+	poll?: proto.IMessage
+	/** The poll's `messageContextInfo.messageSecret`, 32 bytes. By default Baileys looks it up. */
+	messageSecret?: Uint8Array
+}
+
+/** An invitation to an event. The event must exist on WhatsApp: this only sends its card. */
+export type EventInviteOptions = {
+	/** The ID of the event. */
+	id: string
+	/** The name of the event. */
+	title: string
+	/** When it starts. */
+	startDate?: Date
+	/** When it ends. */
+	endDate?: Date
+	/** Text under the card. */
+	caption?: string
+	/** The link of the event's call. */
+	callLink?: string
+	/** Where it is. */
+	locationName?: string
+	/** Whether it was cancelled. */
+	isCanceled?: boolean
+	/** The cover, as JPEG bytes or base64. WhatsApp uses 192x108. */
+	jpegThumbnail?: Uint8Array | string
+}
+
+/** A live photo. */
+export type LivePhotoOptions = {
+	/** The still image. */
+	image: WAMediaUpload
+	/** The short video, as MP4. */
+	video: WAMediaUpload
+	/** Text under the photo. */
+	caption?: string
+	/** The moment of the video the image shows, in milliseconds. Defaults to 0. */
+	presentationOffsetMs?: number
+}
+
 /** A new version of an event. It replaces all the details, so give the ones you want to keep too. */
 export type EventEditOptions = EventMessageOptions & {
 	/** Key of the event message to edit or cancel. */
@@ -402,6 +532,24 @@ export type AlbumMessageOptions = {
 type SharePhoneNumber = {
 	/** Shares your phone number with someone who only sees your LID. */
 	sharePhoneNumber: boolean
+}
+
+/** A sticker to react with. */
+export type StickerReactionContent = {
+	/** The key of the message to react to. */
+	key: WAMessageKey
+	/** The sticker, as WebP. */
+	sticker: WAMediaUpload
+	/** Whether the sticker moves. */
+	isAnimated?: boolean
+} & WithDimensions
+
+/** A sticker someone reacted with. */
+export type StickerReaction = {
+	/** The key of the message they reacted to. */
+	key: WAMessageKey
+	/** The sticker. Download it with `downloadMediaMessage`. */
+	sticker: proto.Message.IStickerMessage
 }
 
 type RequestPhoneNumber = {
@@ -437,6 +585,12 @@ export type AnyMediaMessageContent = (
 			caption?: string
 			/** A small JPEG as base64. Made from the image when missing, if `sharp` or `jimp` is installed. */
 			jpegThumbnail?: string
+			/** Send as an instant, which disappears after 24 hours. Older apps don't show it. */
+			instant?: boolean
+			/** URL encoded in a QR code overlaid on the image. */
+			qrUrl?: string
+			/** Interactive overlays (links, locations, stickers) placed over the image. */
+			annotations?: proto.IInteractiveAnnotation[]
 	  } & Mentionable &
 			Contextable &
 			WithDimensions)
@@ -447,28 +601,54 @@ export type AnyMediaMessageContent = (
 			caption?: string
 			/** Plays the video like a GIF: silent and in a loop. The file must still be MP4. */
 			gifPlayback?: boolean
+			/** Source of a GIF sent with `gifPlayback`; defaults to `NONE` (0) for GIFs. */
+			gifAttribution?: proto.Message.VideoMessage.Attribution
+			/** Description of the video for accessibility, as set by GIF providers. */
+			accessibilityLabel?: string
+			/** Interactive overlays (links, locations, stickers) placed over the video. */
+			annotations?: proto.IInteractiveAnnotation[]
 			/** A small JPEG as base64. Made from the video when missing, if `ffmpeg` is installed. */
 			jpegThumbnail?: string
 			/** Duration in seconds; read from the file when not set, as are width & height. */
 			seconds?: number
 			/** Send as a round video note. */
 			ptv?: boolean
+			/** Send as an instant, which disappears after 24 hours. Older apps don't show it. */
+			instant?: boolean
+			/** For the video of a live photo, the moment of the photo in milliseconds. `livePhoto` sets it for you. */
+			motionPhotoPresentationOffsetMs?: number
 	  } & Mentionable &
 			Contextable &
 			WithDimensions)
 	| {
 			/** The audio. */
 			audio: WAMediaUpload
-			/** Send as a voice note. */
+			/** Send as a voice note. The audio should be mono Ogg Opus; see `convertAudio`. */
 			ptt?: boolean
+			/**
+			 * With `ptt`, turns the audio into the format of WhatsApp's own voice notes: mono Ogg Opus at 16 kHz, with
+			 * several frames in a packet. Audio that already has it is sent as it is, and only its start is checked for
+			 * damage. Needs `ffmpeg`, unless the file is Ogg Opus and only has to be packed differently.
+			 */
+			convertAudio?: boolean
 			/** Duration in seconds. Read from the file when not set. */
 			seconds?: number
+			/** The bars of a voice note: 64 values from 0 to 100. Made from the audio when missing, if `audio-decode` is installed. */
+			waveform?: Uint8Array
 	  }
 	| ({
 			/** The sticker, as WebP. */
 			sticker: WAMediaUpload
 			/** Whether the sticker moves. */
 			isAnimated?: boolean
+			/** Emojis the sticker stands for, space-separated. */
+			emojis?: string
+			/** Whether the sticker was generated by AI. */
+			isAiSticker?: boolean
+			/** Whether the sticker is a Lottie animation. */
+			isLottie?: boolean
+			/** Premium status of the sticker pack it came from. */
+			premium?: number
 			/** Sound to play with the sticker: Ogg Opus or MP4/M4A, at most 1 MB and 30 seconds. */
 			sound?: WAMediaUpload
 	  } & WithDimensions)
@@ -479,12 +659,20 @@ export type AnyMediaMessageContent = (
 			mimetype: string
 			/** The name people see. */
 			fileName?: string
+			/** Whether the document is a contact card sent over MMS. */
+			contactVcard?: boolean
 			/** Text under the file. */
 			caption?: string
 			/** Display title of the document; defaults to `fileName` as WhatsApp Web does. */
 			title?: string
 			/** JPEG thumbnail bytes or base64 string. */
 			jpegThumbnail?: string | Uint8Array
+			/**
+			 * A picture of the first page. Baileys makes `jpegThumbnail` from it, and uploads a sharp version of up to
+			 * 480 pixels, as WhatsApp Web does for a PDF. Needs `sharp` or `jimp`. Channels only get `jpegThumbnail`.
+			 * The image can have up to 16 MB. If the preview fails or takes over 30 seconds, the document is sent without it.
+			 */
+			previewImage?: WAMediaUpload
 			/** Number of pages (e.g. for PDF documents). */
 			pageCount?: number
 	  } & Mentionable &
@@ -677,8 +865,12 @@ export type AnyRegularMessageContent = (
 			location: WALocationMessage
 	  }
 	| {
-			/** A reaction to a message. An empty `text` removes yours. */
-			react: proto.Message.IReactionMessage
+			/** A reaction to a message, with one emoji or more. An empty `text` removes yours. */
+			react: ReactionContent
+	  }
+	| {
+			/** A reaction with a sticker instead of an emoji. Delete the sent message to remove it. */
+			stickerReaction: StickerReactionContent
 	  }
 	| {
 			/** Your answer to a message with buttons. */
@@ -694,6 +886,10 @@ export type AnyRegularMessageContent = (
 			groupInvite: GroupInviteInfo
 	  } & Contextable &
 			Mentionable)
+	| ({
+			/** An invitation to an event of WhatsApp, which people can share. */
+			eventInvite: EventInviteOptions
+	  } & Contextable)
 	| ButtonsMessageContent
 	| TemplateMessageContent
 	| ListMessageContent
@@ -734,14 +930,62 @@ export type AnyRegularMessageContent = (
 	AssociableMessage
 
 /**
+ * Why WhatsApp does not let people forward a message:
+ * - `no-content`: there is nothing to forward, for example because the message was deleted.
+ * - `view-once`: it can only be opened once.
+ * - `round-video`: it is a round video someone else sent.
+ * - `live-location`: it is a location that still changes.
+ * - `buttons`: it has buttons, a menu or a carousel.
+ * - `kind`: messages of this kind can't be forwarded, for example polls, events, invites, orders and payments.
+ */
+export type ForwardBlockReason = 'no-content' | 'view-once' | 'round-video' | 'live-location' | 'buttons' | 'kind'
+
+/** A comment on a post in the announcement group of a community. */
+export type CommentOptions = {
+	/** The post to comment on. It must be in the group you send to, and the LID of its author must be known. */
+	key: WAMessageKey
+	/** The text of the comment. */
+	text: string
+	/**
+	 * The `messageContextInfo.messageSecret` of the post, 32 bytes. By default Baileys looks it up from the messages
+	 * it has seen and from `getMessage`.
+	 */
+	messageSecret?: Uint8Array
+}
+
+/** A new caption for a photo, video or file you sent. The file itself is not sent again. */
+export type CaptionEditOptions = {
+	/** The message to change. You can edit your own messages for about 15 minutes. */
+	key: WAMessageKey
+	/** What the message is. */
+	mediaType: 'image' | 'video' | 'document'
+	/** The new caption. It can't be empty, because WhatsApp ignores an edit without one. */
+	caption: string
+}
+
+/** What WhatsApp allows and shows when a message is forwarded. `getForwardInfo` returns it. */
+export type ForwardInfo = {
+	/** Whether the WhatsApp apps let people forward the message. */
+	canForward: boolean
+	/** Why they don't. Only set when `canForward` is `false`. */
+	reason?: ForwardBlockReason
+	/** Whether the message was forwarded to this chat. */
+	isForwarded: boolean
+	/** Whether the message was forwarded many times. The apps show it with two arrows. */
+	isFrequentlyForwarded: boolean
+	/** The forwarding score of a copy you forward. `0` means the copy is not shown as forwarded. */
+	nextScore: number
+}
+
+/**
  * Everything `sendMessage()` can send. Use one form at a time.
  *
  * @see https://baileys.wiki/messaging/sending-messages
  */
-export type AnyMessageContent =
+export type AnyMessageContent = (
 	| AnyRegularMessageContent
 	| ({
-			/** The message to forward. */
+			/** The message to forward. `getForwardInfo` tells whether WhatsApp lets people forward it. */
 			forward: WAMessage
 			/** Shows it as forwarded even if you wrote it. */
 			force?: boolean
@@ -762,9 +1006,29 @@ export type AnyMessageContent =
 			/** Answer an event invitation. */
 			eventResponse: EventResponseOptions
 	  }
+	| ({
+			/**
+			 * Change only the caption of a photo, video or file you sent. Use `edit` instead in channels, where the
+			 * file has to be sent again.
+			 */
+			editCaption: CaptionEditOptions
+	  } & Mentionable &
+			Contextable)
+	| {
+			/** Comment on a post in the announcement group of a community. */
+			comment: CommentOptions
+	  }
 	| {
 			/** Edit or cancel an event you created (pass `isCancelled: true` to cancel). */
 			eventEdit: EventEditOptions
+	  }
+	| {
+			/** Changes the question of a poll you made, or removes some of its options. */
+			pollEdit: PollEditOptions
+	  }
+	| {
+			/** A photo that moves: people see the image, and the video when they hold it. */
+			livePhoto: LivePhotoOptions
 	  }
 	| {
 			/** Keep a message in a chat with disappearing messages. */
@@ -788,14 +1052,23 @@ export type AnyMessageContent =
 			 */
 			limitSharing: boolean
 	  }
+	| {
+			/**
+			 * Sets the theme everyone in the group or private chat sees, or removes it with `false`. In a group where only
+			 * admins can edit the group info, you must be an admin.
+			 *
+			 * @see https://baileys.wiki/messaging/chat-themes
+			 */
+			chatTheme: ChatThemeOptions | false
+	  }
+) &
+	GroupAudience
 
 /** Only the members of a group. */
 export type GroupMetadataParticipants = Pick<GroupMetadata, 'participants'>
 
 /**
- * A group message that only some members can read (ghost message). It goes to
- * the whole group, but a fresh sender key is given only to the members allowed
- * to read it, so the others cannot decrypt it, not even later.
+ * The older form of `ghost`. The message goes only to the devices of the members allowed to read it.
  * Members are matched by PN or LID. A member that cannot be matched never reads
  * the message: an unmatched `ghostJids` entry is skipped, an unmatched
  * `ghostExcludeJids` entry fails the send.
@@ -812,6 +1085,13 @@ export type GhostMessageOptions = {
 }
 
 type MinimalRelayOptions = GhostMessageOptions & {
+	/**
+	 * In a group, mentions these members (their id, lid and phone number jid) in the message,
+	 * inside any wrapper such as view once: they are notified, and no tag is shown. `true` is every member
+	 */
+	hidetag?: boolean | GroupTargets
+	/** In a group, only these members (and you) receive the message. */
+	ghost?: GhostAudience
 	/** The ID of the message. By default Baileys makes one. */
 	messageId?: string
 	/** Use `cachedGroupMetadata` for the group's members. `false` asks WhatsApp for them. Defaults to `true`. */
@@ -839,13 +1119,8 @@ export type MessageRelayOptions = MinimalRelayOptions & {
 	statusJidList?: string[]
 	/** Mark the stanza as a group status (`<meta is_group_status="true">`); the jid must be a group. */
 	groupStatus?: boolean
-	/**
-	 * in a group, mention these members (their id, lid and phone number jid) in the message,
-	 * inside any wrapper such as view once: they are notified, and no tag is shown. `true` is every member
-	 */
-	hidetag?: boolean | GroupTarget | GroupTarget[]
-	/** in a group, only these members (and you) receive the message */
-	ghost?: GroupTarget | GroupTarget[]
+	/** In a group, what each member gets instead of `message`. Every version must be the same kind of message. */
+	perMember?: PerMember<proto.IMessage>
 }
 
 /** Options for `sock.sendGroupHistory`. */
@@ -899,6 +1174,14 @@ export type SendGroupHistoryResult = {
 	sharedMessageKeys: WAMessageKey[]
 }
 
+/** The list a status was shared with, as its viewers see it. A list from `customLists` works too. */
+export type StatusAudience = {
+	/** The list's name. Viewers see "Close friends" in their own language without one. */
+	name?: string | null
+	/** The list's emoji. Viewers see a star without one. */
+	emoji?: string | null
+}
+
 /**
  * Options for `sendMessage()`.
  *
@@ -919,6 +1202,10 @@ export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 	quoted?: WAMessage
 	/** Disappearing messages settings. */
 	ephemeralExpiration?: number | string
+	/** When the chat timer was set, in Unix seconds. Pair with a zero expiration to carry an explicit switch off. */
+	ephemeralSettingTimestamp?: number
+	/** Who set the disappearing timer and how it changed, as carried in the message context. */
+	disappearingMode?: proto.IDisappearingMode
 	/**
 	 * How long to wait for a media upload, in milliseconds.
 	 * On Node.js it is how long an upload may go without network activity before the next host is tried
@@ -944,25 +1231,25 @@ export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 	 */
 	statusMentions?: string[]
 	/**
+	 * Marks a status sent to `status@broadcast` as shared with a list, such as close friends. Viewers see the purple
+	 * ring and the list's name and emoji. Only `statusJidList` decides who gets the status.
+	 */
+	statusAudience?: StatusAudience
+	/**
 	 * Schedule the message to be posted at this time (a `Date` or unix seconds) instead of now.
 	 * Only text, or one image or video that is not view once, can be scheduled, in individual chats and groups.
 	 * The message is sent now, encrypted, and WhatsApp posts it at that time
 	 */
 	scheduledTimestamp?: Date | number
-	/**
-	 * In a group, what each member sees: called once per member, it returns their version of the message.
-	 * Every version has the same message ID, so replies, reactions and deletes work on one message.
-	 * The content passed to `sendMessage` is what you see, and what a member gets when their version
-	 * is no longer in memory (a resend asked after a restart).
-	 * Each version must be the same kind of message as that content, and is encrypted for each device
-	 * separately: a large group costs more than a normal send.
-	 */
-	perMember?: (member: GroupParticipant) => AnyMessageContent | Promise<AnyMessageContent>
+	/** Like `perMember` in the content, which wins over this one. */
+	perMember?: PerMember<AnyMessageContent | string>
 }
 /** Options for `generateWAMessageFromContent()`. */
 export type MessageGenerationOptionsFromContent = MiscMessageGenerationOptions & {
 	/** Your own JID. */
 	userJid: string
+	/** Your own LID. Names you when you reply to your own message in a chat that uses LIDs. */
+	userLid?: string
 	/** Gets a warning when the quote is left out. */
 	logger?: ILogger
 }

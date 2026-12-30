@@ -521,3 +521,43 @@ test('tapCallStanzas reports a rejected decision on the CB:call fallback', async
 		['late failure']
 	)
 })
+
+test('a device that cannot decrypt our call key gets it again over a new session, three times at most', async () => {
+	const { fake, host, ws, calls, errors } = fakeSocket()
+	const sent: BinaryNode[] = []
+	fake.sendNode = async node => void sent.push(node)
+	await host.encryptForDevices([companion], plaintext, 'requireAll')
+	const rekey: BinaryNode = {
+		tag: 'call',
+		attrs: { id: 'request.0', to: companion },
+		content: [
+			{
+				tag: 'enc_rekey',
+				attrs: { 'call-id': 'test-call', 'call-creator': peer, 'transaction-id': '7' },
+				content: [
+					{ tag: 'encopt', attrs: { keygen: '2' } },
+					{ tag: 'enc', attrs: { v: '2', type: 'msg', count: '0' }, content: Buffer.from([3]) }
+				]
+			}
+		]
+	}
+	await host.sendNode(encodeBinaryNode(rekey))
+	const ask = (callId: string, count: string) => {
+		ws.emit('CB:receipt,type:enc_rekey_retry', {
+			tag: 'receipt',
+			attrs: { from: companion, id: 'request.0', type: 'enc_rekey_retry' },
+			content: [{ tag: 'enc_rekey', attrs: { 'call-id': callId, 'call-creator': peer, count } }]
+		})
+		return new Promise(resolve => setImmediate(resolve))
+	}
+
+	await ask('another-call', '1')
+	assert.equal(sent.length, 1)
+	for (const count of ['1', '2', '3', '4']) await ask('test-call', count)
+	assert.equal(sent.length, 4)
+	assert.ok(calls.includes(`sessions ${companion} force`))
+	const [action] = sent[1]!.content as BinaryNode[]
+	assert.deepEqual(action!.attrs, { 'call-id': 'test-call', 'call-creator': peer, 'transaction-id': '7' })
+	assert.deepEqual((action!.content as BinaryNode[])[1]!.attrs, { v: '2', type: 'msg', count: '1' })
+	assert.equal(errors.length, 0)
+})

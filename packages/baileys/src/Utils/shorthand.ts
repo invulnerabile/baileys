@@ -7,12 +7,17 @@ import type {
 	NativeFlowBottomSheet,
 	NativeFlowButton,
 	NativeFlowButtonIcon,
+	NativeFlowDivider,
+	NativeFlowListRow,
 	NativeFlowListSection
 } from '../Types/Interactive'
 
+/** A row of a list in the short form. A string is both the text of the row and the ID you get back. */
+export type ShorthandRow = string | NativeFlowListRow
+
 /**
  * A button in the short form used by bots written for other forks
- * (`{ text, id }`, `{ text, copy }`, `{ text, url }`, `{ text, call }`, `{ text, sections }`).
+ * (`{ text, id }`, `{ text, copy }`, `{ text, url }`, `{ text, call }`, `{ text, rows }`, `{ text, sections }`).
  */
 export type ShorthandButton = {
 	text?: string
@@ -21,11 +26,14 @@ export type ShorthandButton = {
 	copy?: string
 	url?: string
 	call?: string
+	/** The rows of a list, when it needs no groups. */
+	rows?: ShorthandRow[]
+	/** The rows of a list, in groups. */
 	sections?: Array<{
 		title?: string
 		highlight_label?: string
 		highlightLabel?: string
-		rows: Array<{ id: string; title: string; description?: string; header?: string }>
+		rows: ShorthandRow[]
 	}>
 	icon?: NativeFlowButtonIcon
 	name?: string
@@ -33,6 +41,9 @@ export type ShorthandButton = {
 	params?: Record<string, unknown>
 	[key: string]: unknown
 }
+
+/** Between two buttons, starts a new group in the sheet */
+const DIVIDER = '---'
 
 type ShorthandCard = {
 	image?: InteractiveHeader['image']
@@ -46,6 +57,8 @@ type ShorthandCard = {
 	buttons?: ShorthandButton[]
 }
 
+type ShorthandEntry = ShorthandButton | typeof DIVIDER
+
 /** The bottom sheet in the short form, see {@link NativeFlowBottomSheet} */
 export type ShorthandSheet = {
 	/** The text on the button that opens the sheet. */
@@ -54,7 +67,7 @@ export type ShorthandSheet = {
 	title?: string
 	/** How many buttons, from the first, also stay in the message. */
 	outside?: number
-	/** The indices, from 0, of the buttons that start a new group. */
+	/** The indices, from 0, of the buttons that start a new group. `'---'` between two buttons does the same. */
 	dividers?: number[]
 }
 
@@ -85,24 +98,37 @@ const SHORTHAND_KEYS = [
 const isProtoButton = (button: unknown) =>
 	!!button && typeof button === 'object' && ('buttonId' in button || 'buttonText' in button)
 
+const toListRow = (row: ShorthandRow): NativeFlowListRow =>
+	typeof row === 'string'
+		? { id: row, title: row }
+		: { id: row.id, title: row.title, description: row.description, header: row.header }
+
 export const toNativeFlowButton = (button: ShorthandButton): NativeFlowButton => {
+	if (!button || typeof button !== 'object') {
+		throw new Boom(`"${button}" is not a button; use { text, id }, or '${DIVIDER}' between the buttons of a sheet`, {
+			statusCode: 400
+		})
+	}
+
 	const text = String(button.text ?? button.title ?? '')
 	const icon = button.icon ? { icon: String(button.icon).toLowerCase() as NativeFlowButtonIcon } : {}
 	if (button.name) {
 		return { name: button.name, buttonParamsJson: button.buttonParamsJson, params: button.params }
 	}
 
-	if (Array.isArray(button.sections)) {
-		const sections: NativeFlowListSection[] = button.sections.map(section => ({
-			title: section.title,
-			highlightLabel: section.highlightLabel ?? section.highlight_label,
-			rows: section.rows.map(row => ({
-				id: row.id,
-				title: row.title,
-				description: row.description,
-				header: row.header
-			}))
-		}))
+	if (button.rows && button.sections) {
+		throw new Boom('Set rows or sections in a button, not both', { statusCode: 400 })
+	}
+
+	const groups = button.rows ? [{ rows: button.rows }] : button.sections
+	if (Array.isArray(groups)) {
+		const sections = groups.map(
+			(section: NonNullable<ShorthandButton['sections']>[number]): NativeFlowListSection => ({
+				title: section.title,
+				highlightLabel: section.highlightLabel ?? section.highlight_label,
+				rows: section.rows.map(toListRow)
+			})
+		)
 		return { type: 'single_select', title: text, sections, ...icon }
 	}
 
@@ -112,7 +138,11 @@ export const toNativeFlowButton = (button: ShorthandButton): NativeFlowButton =>
 	return { type: 'quick_reply', text, id: String(button.id ?? text), ...icon }
 }
 
-const toBottomSheet = ({ text, title, ...rest }: ShorthandSheet): NativeFlowBottomSheet => {
+const toFlowEntry = (entry: ShorthandEntry): NativeFlowButton | NativeFlowDivider =>
+	entry === DIVIDER ? { type: 'divider' } : toNativeFlowButton(entry)
+
+const toBottomSheet = (sheet: ShorthandSheet | string): NativeFlowBottomSheet => {
+	const { text, title, ...rest }: ShorthandSheet = typeof sheet === 'string' ? { text: sheet } : sheet
 	const wrong = Object.keys(rest).find(key => key !== 'outside' && key !== 'dividers')
 	if (wrong) {
 		throw new Boom(`Unknown key "${wrong}" in sheet; use text, title, outside, dividers`, { statusCode: 400 })
@@ -144,13 +174,13 @@ const headerOf = (source: Record<string, any>): InteractiveHeader | undefined =>
 /**
  * Turns the short interactive form used by other forks into `interactive`:
  * `{ text | caption, footer, image?, nativeFlow: [...] }`, `{ ..., buttons: [{ text, id }] }`
- * and `{ text, cards: [...] }`. `sheet: { text, title, outside, dividers }` puts the buttons in a bottom
- * sheet. Content in any other form is returned as it is.
+ * and `{ text, cards: [...] }`. `sheet: 'Open'` or `{ text, title, outside, dividers }` puts the buttons in a
+ * bottom sheet, where `'---'` between two buttons starts a new group. Content in any other form is returned as it is.
  */
 export const expandShorthandContent = (content: AnyMessageContent): AnyMessageContent => {
 	if (!content || typeof content !== 'object' || 'interactive' in content) return content
 	const source = content as Record<string, any>
-	const flow: ShorthandButton[] | undefined = Array.isArray(source.nativeFlow)
+	const flow: ShorthandEntry[] | undefined = Array.isArray(source.nativeFlow)
 		? source.nativeFlow
 		: Array.isArray(source.buttons) && source.buttons.length && !source.buttons.some(isProtoButton)
 			? source.buttons
@@ -191,7 +221,7 @@ export const expandShorthandContent = (content: AnyMessageContent): AnyMessageCo
 	} else {
 		const header = headerOf(source)
 		if (header) interactive.header = header
-		interactive.nativeFlow = { buttons: flow!.map(toNativeFlowButton) }
+		interactive.nativeFlow = { buttons: flow!.map(toFlowEntry) }
 		if (source.repliesTitle !== undefined) interactive.nativeFlow.repliesTitle = source.repliesTitle
 		if (source.sheet) {
 			interactive.nativeFlow.bottomSheet = toBottomSheet(source.sheet)

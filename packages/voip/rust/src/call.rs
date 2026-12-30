@@ -400,6 +400,15 @@ impl VoipCall {
         set(&out, "videoSinkDropped", stats.video_sink_dropped);
         set(&out, "videoRtpLost", stats.video_rtp_lost);
         set(&out, "peerKeyframeRequests", stats.peer_keyframe_requests);
+        set(&out, "videoNackRequested", stats.video_nack_requested);
+        set(&out, "videoRetransmitted", stats.video_retransmitted);
+        set(&out, "groupRtcpRejected", stats.group_rtcp_rejected);
+        set(
+            &out,
+            "groupRtcpRejectedKind",
+            stats.group_rtcp_rejected_kind,
+        );
+        set(&out, "relayRtcp", stats.relay_rtcp);
         out.into()
     }
 }

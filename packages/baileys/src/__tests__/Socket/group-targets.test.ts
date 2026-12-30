@@ -237,7 +237,9 @@ describe('hidetag and ghost targets', () => {
 		const { sock, plaintexts, end } = await targetFixture()
 		try {
 			for (const ghost of ['!399999999999@s.whatsapp.net', ['all', '!'], ['admin', '!undefined']]) {
-				await expect(sock.sendMessage(GROUP, { text: 'x', ghost }, OPTIONS)).rejects.toThrow('could not be matched')
+				await expect(sock.sendMessage(GROUP, { text: 'x', ghost }, OPTIONS)).rejects.toThrow(
+					/could not be matched|"undefined" is not/
+				)
 			}
 
 			await expect(sock.sendMessage(GROUP, { text: 'x', ghost: ['!all'] }, OPTIONS)).rejects.toThrow('no member')

@@ -128,6 +128,22 @@ const runSession = (store, address, options, direction, run, prekeyMessage) => {
         return result;
     });
 };
+/**
+ * For an operation that carries everything a new session needs: a stored native
+ * row the core cannot read is replaced rather than leaving the conversation
+ * stuck on it.
+ */
+const replacingUnreadableRow = (address, options, run) => async (snapshot, handle) => {
+    try {
+        return await run(snapshot, handle);
+    }
+    catch (error) {
+        if (!snapshot.session || !errorText(error).startsWith('snapshot.session:'))
+            throw error;
+        options.logger?.warn({ address: addressToString(address) }, 'stored session is unreadable, building a new one in its place');
+        return run({ ...snapshot, session: undefined }, handle);
+    }
+};
 /** Encrypts for an established session. Throws `NO_SESSION` without one. */
 export const encrypt = async (store, address, plaintext, options = {}) => {
     const { ciphertext, messageType } = await runSession(store, address, options, 'sending', (snapshot, handle) => encryptWithSnapshot(snapshot, handle, plaintext));
@@ -143,22 +159,9 @@ export const decrypt = async (store, address, message, options = {}) => {
     if (type !== 'pkmsg' && type !== 'msg') {
         throw new SignalError('INVALID_MESSAGE', `unknown message type: ${String(type)}`);
     }
-    const { plaintext } = await runSession(store, address, options, 'receiving', async (snapshot, handle) => {
-        if (type === 'msg')
-            return decryptWhisperWithSnapshot(snapshot, handle, ciphertext);
-        try {
-            return await decryptPreKeyWithSnapshot(snapshot, handle, ciphertext);
-        }
-        catch (error) {
-            // A prekey message carries everything needed to build a new
-            // session, so a stored native row the core cannot read is
-            // replaced rather than leaving the conversation stuck on it.
-            if (!snapshot.session || !errorText(error).includes('snapshot.session'))
-                throw error;
-            options.logger?.warn({ address: addressToString(address) }, 'stored session is unreadable, rebuilding from the prekey message');
-            return decryptPreKeyWithSnapshot({ ...snapshot, session: undefined }, handle, ciphertext);
-        }
-    }, type === 'pkmsg' ? ciphertext : undefined);
+    const { plaintext } = await runSession(store, address, options, 'receiving', type === 'msg'
+        ? (snapshot, handle) => decryptWhisperWithSnapshot(snapshot, handle, ciphertext)
+        : replacingUnreadableRow(address, options, (snapshot, handle) => decryptPreKeyWithSnapshot(snapshot, handle, ciphertext)), type === 'pkmsg' ? ciphertext : undefined);
     return view(plaintext);
 };
 /**
@@ -166,7 +169,7 @@ export const decrypt = async (store, address, message, options = {}) => {
  * produces a `pkmsg`. An existing session is kept as a previous state.
  */
 export const processPreKeyBundle = async (store, address, bundle, options = {}) => {
-    await runSession(store, address, options, 'sending', (snapshot, handle) => processBundleWithSnapshot(snapshot, handle, {
+    await runSession(store, address, options, 'sending', replacingUnreadableRow(address, options, (snapshot, handle) => processBundleWithSnapshot(snapshot, handle, {
         registrationId: bundle.registrationId,
         identityKey: bundle.identityKey,
         preKey: bundle.preKey ? { keyId: bundle.preKey.keyId, publicKey: bundle.preKey.publicKey } : undefined,
@@ -175,7 +178,7 @@ export const processPreKeyBundle = async (store, address, bundle, options = {}) 
             publicKey: bundle.signedPreKey.publicKey,
             signature: bundle.signedPreKey.signature
         }
-    }));
+    })));
 };
 /** True when the stored row for `address` has a session that can send. */
 export const hasSession = async (store, address) => hasOpenSession(await store.loadSession(addressToString(address)));

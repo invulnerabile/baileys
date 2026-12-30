@@ -17,7 +17,11 @@
 
 A TypeScript library for WhatsApp Web: it links to an account as a device, like WhatsApp Web does, and talks to WhatsApp over a WebSocket. There is no browser involved.
 
-It is based on [`@whiskeysockets/baileys`](https://github.com/WhiskeySockets/Baileys) 7.2.2.
+<<<<<<< horus
+It is a fork of Baileys, based on version 7.2.2.
+=======
+To migrate to v7.1.x: https://baileys.wiki/release-notes/v7-1-0
+>>>>>>> nuovo
 
 ## What this fork adds
 
@@ -29,11 +33,10 @@ await sock.sendMessage(group, { text: "Admins only", ghost: "admin" });
 await sock.sendMessage(group, { text: "Meeting in 5 minutes", hidetag: true });
 
 // one message, with different words for each member
-await sock.sendMessage(
-  group,
-  { text: "Hello everyone" },
-  { perMember: ({ admin }) => ({ text: admin ? "Hello, boss" : "Hello" }) },
-);
+await sock.sendMessage(group, {
+  text: "Hello",
+  perMember: { admin: "Hello, boss" },
+});
 
 // phone number and LID of a person, from either one
 const { pn, lid } = await sock.resolveJid("123456789012345@lid");
@@ -80,7 +83,7 @@ You need:
 - **Node.js 20 or later.** Installing on an older version stops with an error.
 - **ES modules.** Put `"type": "module"` in your `package.json`, or name your file `.mjs`. From CommonJS, use `await import('@solaceproject/baileys')`.
 
-If your code imports `baileys` or `@whiskeysockets/baileys` and you don't want to change it, install this package under that name:
+If your code imports `baileys` and you don't want to change it, install this package under that name:
 
 ```bash
 npm install baileys@npm:@solaceproject/baileys
@@ -172,11 +175,10 @@ await sock.sendMessage(group, { text: "Meeting at 6", hidetag: true });
 await sock.sendMessage(group, { text: "Admins only", ghost: "admin" });
 
 // everyone reads their own version
-await sock.sendMessage(
-  group,
-  { text: "Hi" },
-  { perMember: (member) => ({ text: `Your ID is ${member.id}` }) },
-);
+await sock.sendMessage(group, {
+  text: "Hello everyone", // what you see
+  perMember: ({ tag }) => `Hello ${tag}`,
+});
 
 // phone number and LID of the same person
 const { pn, lid } = await sock.resolveJid("123456789012345@lid");
@@ -839,10 +841,13 @@ await sock.sendMessage(group, {
 | `true` (only `hidetag`) or `'all'` | Every member |
 | `'admin'` | The admins, creator included |
 | `'owner'` | The people in the [`owners`](#configuration) option who are in the group |
-| A JID | That member, by phone number or LID |
+| A JID or a phone number | That member. The JID can be a phone number or a LID |
 | `'!'` before a target | Everyone chosen, except them |
+| A function | Whoever it returns `true` for. It gets [the member](#the-member) |
 
-Use one, or put several in an array: `['admin', '!390000000000@s.whatsapp.net']` is the admins but one. If every target starts with `!`, the rest of the group is chosen: `'!admin'` is everyone who isn't an admin.
+Use one, or put several in an array: `['admin', '!390000000000']` is the admins but one. If every target starts with `!`, the rest of the group is chosen: `'!admin'` is everyone who isn't an admin. A word that isn't a target, such as `'admins'`, is an error.
+
+`hidetag`, `ghost` and `perMember` go in the content, or in the options of `sendMessage()` and `relayMessage()`. They work together.
 
 The members are still in the message, in `contextInfo.mentionedJid`, so a modified app can list them. Outside groups `hidetag` is ignored.
 
@@ -869,14 +874,7 @@ await sock.sendMessage(group, {
 
 `ghost` works with every kind of message, media and buttons included. The targets are [the same as `hidetag`](#hidetag), and the two can go together.
 
-There is an older form, as send options:
-
-| Option | Meaning |
-| --- | --- |
-| `ghostJids: [...]` | Only these members |
-| `ghostAdmins: true` | The admins, in addition to `ghostJids` |
-| `ghostExcludeJids: [...]` | Everyone but these. Ignored together with the other two |
-| `ghostRevealTimeoutMs` | Shows it to everyone else after this many milliseconds |
+The older options still work: `ghostJids` (only these), `ghostAdmins` (the admins too), `ghostExcludeJids` (everyone but these) and `ghostRevealTimeoutMs`.
 
 ### Revealing it
 
@@ -886,23 +884,17 @@ const ghost = await sock.sendMessage(group, {
   ghost: "admin",
 });
 if (ghost) {
-  const { delivered, failed } = await sock.revealGhostMessage(
-    group,
-    ghost.key.id!,
-  );
+  const { delivered, failed } = await sock.revealGhostMessage(group, ghost.key);
 
-  // or only to some people
-  await sock.revealGhostMessage(group, ghost.key.id!, [
-    "390000000000@s.whatsapp.net",
-  ]);
+  // or only to some people: the targets are the same
+  await sock.revealGhostMessage(group, ghost.key, "owner");
 }
 
 // or by itself, after a minute
-await sock.sendMessage(
-  group,
-  { text: "In a minute", ghost: "admin" },
-  { ghostRevealTimeoutMs: 60_000 },
-);
+await sock.sendMessage(group, {
+  text: "In a minute",
+  ghost: { to: "admin", revealAfterMs: 60_000 },
+});
 ```
 
 `delivered` and `failed` count people. Whoever could not be reached can be tried again with another `revealGhostMessage()`.
@@ -911,7 +903,7 @@ await sock.sendMessage(
 
 - **It is sent to each reader separately**, and not with the key of the group. WhatsApp's server never delivers it to the others.
 - **It never becomes a normal message by mistake.** If nobody valid is chosen, if a member to leave out isn't found, or if the chat isn't a group, sending fails with an error.
-- **Edits and deletes stay hidden too:** they go only to the people who got the message.
+- **Edits, deletes and your reactions stay hidden too:** they go only to the people who got the message.
 - **If a reader's phone asks for the message again**, Baileys checks that they may read it. That list is saved with the session and lasts 30 days.
 - **The text is kept in memory** for the last 500 ghosts. To reveal one after a restart, return it from [`getMessage`](#configuration). A timed reveal doesn't survive a restart.
 - **You see it too**, on all your devices.
@@ -923,29 +915,57 @@ await sock.sendMessage(
 With `perMember`, each member reads their own version of one message:
 
 ```ts
-await sock.sendMessage(
-  group,
-  { text: "Hello everyone" }, // what you see
-  {
-    perMember: (member) => ({
-      text: `Hello @${member.id.split("@")[0]}`,
-      mentions: [member.id],
-    }),
+await sock.sendMessage(group, {
+  text: "The menu is ready", // what you see, and whoever isn't listed
+  perMember: {
+    owner: "The menu is ready, and so are your commands",
+    admin: "The menu is ready, admin commands included",
   },
-);
+});
 ```
 
-The function is called once per member, with their `id`, `lid`, `phoneNumber` and `admin`. It can be `async`. It suits greetings with a name, secret roles in a game, or a different language for each person:
+The keys are [the same targets as `hidetag`](#hidetag), and the first that matches is used. For more freedom, pass a function. It is called once per member and can be `async`:
 
 ```ts
 const roles = new Map([["123456789012345@lid", "You are the impostor"]]);
 
-await sock.sendMessage(
-  group,
-  { text: "The game has started" },
-  { perMember: ({ id }) => ({ text: roles.get(id) ?? "The word is: beach" }) },
-);
+await sock.sendMessage(group, {
+  text: "The game has started",
+  perMember: ({ id, tag }) => roles.get(id) ?? `${tag}, the word is: beach`,
+});
 ```
+
+| Version | What the member gets |
+| --- | --- |
+| A string | The same message with this text or caption. If it has their `tag`, they are tagged |
+| A content | That message, for example `{ image, caption }` |
+| `undefined` or `null` | The message as you sent it |
+| `false` | Nothing at all, like someone left out by `ghost` |
+
+### The member
+
+Functions in `perMember`, `ghost` and `hidetag` get the member of the group, with these fields added:
+
+| Field | What it is |
+| --- | --- |
+| `id` | Their ID in the group, usually a LID |
+| `jid` | The JID to mention them with: the phone number when known, or the LID |
+| `tag` | `@` and the digits of `jid`, for the text |
+| `isAdmin`, `isOwner` | Whether they are an admin, or one of your [`owners`](#configuration) |
+
+### With relayMessage
+
+The versions are protobuf messages, like the one you send:
+
+```ts
+await sock.relayMessage(group, message, {
+  hidetag: true,
+  ghost: "!390000000000",
+  perMember: { owner: ownerMessage, admin: false },
+});
+```
+
+### Good to know
 
 - **All versions have the same message ID.** Reactions, replies and deletes work on one message. When someone replies, their quote contains the version _they_ read.
 - **They must be the same kind of message:** all text, or all images, and so on. Otherwise sending fails.
@@ -1036,7 +1056,7 @@ await sock.sendMessage(jid, {
 | `cta_url` | `text`, `url` | Opens a link |
 | `cta_call` | `text`, `phoneNumber` | Calls a number |
 | `cta_copy` | `text`, `code` | Copies a text |
-| `single_select` | `title`, `sections` | Opens a list ([which mixes work](#a-list-in-a-button)) |
+| `single_select` | `title`, `sections` | Opens a list ([what can be next to it](#a-list-in-a-button)) |
 | `send_location` | `text` | Asks for a location. [Send it alone](https://github.com/invulnerabile/baileys#buttons-that-travel-alone) |
 | `flow` | `text`, `flowId` | Opens [a form](https://github.com/invulnerabile/baileys#a-form-whatsapp-flow) |
 | any other | `name`, `params` | A WhatsApp flow you know the name of |
@@ -1045,7 +1065,7 @@ The header can have a `title`, or an `image`, `video` or `document`. WhatsApp do
 
 - **iPhone shows at most 20 buttons.** With 21 the whole message disappears, so the library refuses it.
 - **Mistakes are errors.** An unknown key, or a button or a row without its text or ID, is refused before anything is sent.
-- **iPhone shows a `single_select` only in [some mixes](#a-list-in-a-button).**
+- **iPhone shows a `single_select` only next to [other lists](#a-list-in-a-button).**
 - **WhatsApp Web wants one kind of button:** up to 10 quick replies, or up to 3 of the others. Phones accept a mix.
 - **Always try on a real iPhone and a real Android phone.** A message can be sent without errors and still not be drawn.
 
@@ -1065,25 +1085,31 @@ await sock.sendMessage(jid, {
 });
 ```
 
-It also accepts `nativeFlow: [...]` in place of `buttons`, `cards: [...]` for a carousel, an `image` or `video` with a `caption`, and `sheet` for a [bottom sheet](#bottom-sheet). With `sections`, a button opens [a list](#a-list-in-a-button):
+It also accepts `nativeFlow: [...]` in place of `buttons`, `cards: [...]` for a carousel, and an `image` or `video` with a `caption`.
+
+A whole menu takes three more things: `sheet` puts the buttons in a [bottom sheet](#bottom-sheet), `rows` makes a button open [a list](#a-list-in-a-button), and `"---"` sets the buttons after it apart:
 
 ```js
 await sock.sendMessage(jid, {
   image: { url: "./menu.jpg" },
   caption: "What do you need?",
-  sheet: {
-    text: "Open the menu",
-    title: "Commands",
-    outside: 1,
-    dividers: [2],
-  },
-  nativeFlow: [
-    { text: "Info", sections: [{ rows: [{ id: ".ping", title: "Ping" }] }] },
-    { text: "Admin", sections: [{ rows: [{ id: ".kick", title: "Kick" }] }] },
-    { text: "Owner", sections: [{ rows: [{ id: ".join", title: "Join" }] }] },
+  footer: "Pick a category",
+  sheet: "Open the menu",
+  buttons: [
+    { text: "Info", rows: [".ping", ".menu"] },
+    { text: "Admin", rows: [".kick", ".tag"] },
+    "---",
+    {
+      text: "Owner",
+      rows: [{ id: ".join", title: "Join", description: "Enter a group" }],
+    },
   ],
 });
 ```
+
+- **`rows`:** a string is both the text of the row and the ID you get back. Use `{ id, title, description }` when they differ, and `sections: [{ title, rows }]` to group them.
+- **`sheet`:** a string is the button that opens the sheet and its title. Use `{ text, title, outside }` for more.
+- **`"---"`:** works only in a sheet. One at the start or at the end is ignored, so you can build the buttons with conditions.
 
 In TypeScript, use `interactive`: the short form isn't in the types.
 
@@ -1099,11 +1125,11 @@ await sock.sendMessage(jid, {
       bottomSheet: {
         buttonText: "Open the menu",
         title: "Commands",
-        dividers: [2],
       },
       buttons: [
         { type: "quick_reply", id: ".ping", text: "Ping" },
         { type: "quick_reply", id: ".info", text: "Info" },
+        { type: "divider" },
         {
           type: "cta_url",
           text: "Source code",
@@ -1120,7 +1146,9 @@ await sock.sendMessage(jid, {
 | `buttonText` | The button that opens the sheet |
 | `title` | The title at the top of the sheet |
 | `outside` | How many buttons, from the first, also stay in the message. The sheet needs 2 more. 0 when missing |
-| `dividers` | The indices, from 0, of the buttons that start a new group |
+| `dividers` | The indices, from 0, of the buttons that start a new group, if you don't use `{ type: "divider" }` |
+
+`{ type: "divider" }` between two buttons sets the ones after it apart. It isn't counted as a button.
 
 `outside` was read in the code of WhatsApp for Android. iPhone reads the same limit, but how it draws it isn't verified.
 
@@ -1151,14 +1179,13 @@ await sock.sendMessage(jid, {
 });
 ```
 
-| Buttons | iPhone | Android |
-| --- | --- | --- |
-| Only lists, with or without `bottomSheet` | Shown | Shown |
-| One `quick_reply` and one list, no `bottomSheet` or media | Shown | Shown |
+iPhone shows a list only next to other lists, so the library always sends it that way:
 
-In any other mix with quick replies, the replies become the rows of one more list, so iPhone shows the message. The answer carries the same ID. Set `repliesTitle` in `nativeFlow` to name that list: without it, it is the text of the reply, or `Menu` when there are more.
+- **Quick replies** next to a list become the rows of one more list. The answer carries the same ID. That list takes the text of the reply, or `Menu` when there are more; `repliesTitle` in `nativeFlow` names it.
+- **`viewOnce`** is left out, because phones hide a list sent with it.
+- **A link, copy or call button** next to a list is refused with an error, because iPhone hides the message. Send two messages.
 
-A list next to a link, copy or call button is refused with an error, because iPhone hides the message. Send two messages. Don't add `viewOnce`: Android then hides the list. WhatsApp Web doesn't show these lists; [`list`](#lists) shows everywhere.
+WhatsApp Web doesn't show these lists; [`list`](#lists) shows everywhere.
 
 ### Icons
 
@@ -1343,7 +1370,7 @@ A card with `Header`, `Section` and `Text` was seen on an iPhone. The other comp
 
 ## Calls
 
-Calls are included, under `/voip`. The module is [baileys-voip](https://github.com/WhiskeySockets/Baileys/tree/master/packages/voip) 0.1.3 with some fixes to group calls and two more helpers: `callsOf()` and `createPhotoResource()`. You need FFmpeg installed, with libx264 for video.
+Calls are included, under `/voip`. The module is [baileys-voip](https://github.com/invulnerabile/baileys/tree/main/packages/voip) 0.1.3 with some fixes to group calls and two more helpers: `callsOf()` and `createPhotoResource()`. You need FFmpeg installed, with libx264 for video.
 
 Call someone and play a file:
 
@@ -1421,7 +1448,7 @@ const link = await manager.createCallLink("video");
 await manager.joinCallLink(link.url, { video: true });
 ```
 
-In a call you can also use `setMuted()`, `startVideo()`, `invite(jid)`, `raiseHand()` and `react('👍')`. The [baileys-voip guide](https://github.com/WhiskeySockets/Baileys/tree/master/packages/voip) lists everything. There, replace the imports with `@solaceproject/baileys/voip`.
+In a call you can also use `setMuted()`, `startVideo()`, `invite(jid)`, `raiseHand()` and `react('👍')`. The [baileys-voip guide](https://github.com/invulnerabile/baileys/tree/main/packages/voip) lists everything. There, replace the imports with `@solaceproject/baileys/voip`.
 
 If you only need to refuse calls, you don't need the module:
 
@@ -1617,7 +1644,7 @@ Methods throw `Boom` errors: the code is in `error.output.statusCode`, the detai
 
 ## Moving from another Baileys
 
-**From `baileys` or `@whiskeysockets/baileys` 7.x:** change the name in the imports. Sessions stay valid.
+**From `baileys` 7.x:** change the name in the imports. Sessions stay valid.
 
 **From 6.x:** also read the [official migration guide](https://baileys.wiki/migration/v7). The big changes are ES modules and LIDs.
 

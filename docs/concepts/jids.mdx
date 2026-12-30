@@ -188,6 +188,22 @@ const moved = transferDevice('19999999999:2@s.whatsapp.net', '123456789012345@li
 // '123456789012345:2@lid'
 ```
 
+### `@c.us` JIDs
+
+WhatsApp Web writes a phone number as `19999999999@c.us`. The methods of the socket take this form too, and turn it into `@s.whatsapp.net`, the name WhatsApp's servers use. Events always give `@s.whatsapp.net` or `@lid`.
+
+```typescript
+import { cusToPnJid, isCusUser, pnToCusJid } from 'baileys'
+
+await sock.sendMessage('19999999999@c.us', { text: 'Hello' })
+
+pnToCusJid('19999999999:2@s.whatsapp.net') // '19999999999@c.us'
+cusToPnJid('19999999999@c.us')             // '19999999999@s.whatsapp.net'
+isCusUser('0@c.us')                        // false  (WhatsApp's own account)
+```
+
+Nodes passed to `query()` and `sendNode()` are sent as written: use `cusToPnJid()` there.
+
 The `domainType` field on the decoded result corresponds to the `WAJIDDomains` enum:
 
 | Value | Constant | Server domain |

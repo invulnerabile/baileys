@@ -1,0 +1,606 @@
+diff --git a/examples/voip-cli/src/main.rs b/examples/voip-cli/src/main.rs
+index 61df29a..f712d66 100644
+--- a/examples/voip-cli/src/main.rs
++++ b/examples/voip-cli/src/main.rs
+@@ -1334,6 +1334,7 @@ fn spawn_call_event_listener(
+                     referenced_ssrcs,
+                     reports_audio,
+                     reports_video,
++                    video_fraction_lost: _,
+                     report_blocks,
+                     feedback,
+                 } => {
+diff --git a/wacore/src/voip/audio.rs b/wacore/src/voip/audio.rs
+index 4e8ef90..070da71 100644
+--- a/wacore/src/voip/audio.rs
++++ b/wacore/src/voip/audio.rs
+@@ -93,6 +93,12 @@ pub trait ForeignAudioCodec: crate::sync_marker::MaybeSend {
+ 
+     /// Encode one frame of PCM, appending to `out` under the same contract as `decode`.
+     fn encode(&mut self, pcm: &[i16], out: &mut Vec<u8>) -> Result<(), ForeignCodecError>;
++
++    /// Encode one frame for MLOW's Opus escape (CELT with the rewritten TOC), for a call that
++    /// negotiated MLOW. An error, the default, leaves the frame to the MLOW encoder.
++    fn encode_escape(&mut self, _pcm: &[i16], _out: &mut Vec<u8>) -> Result<(), ForeignCodecError> {
++        Err(ForeignCodecError::BadFrameSize)
++    }
+ }
+ 
+ /// Makes one [`ForeignAudioCodec`] per stream that needs one.
+diff --git a/wacore/src/voip/engine.rs b/wacore/src/voip/engine.rs
+index 74b2170..19d1322 100644
+--- a/wacore/src/voip/engine.rs
++++ b/wacore/src/voip/engine.rs
+@@ -38,8 +38,8 @@ pub use super::media_stats::AudioSilenceReason;
+ #[cfg(feature = "voip-mlow")]
+ use super::mlow;
+ use super::rtcp::{
+-    RTCP_PT_PSFB, RTCP_PT_RTPFB, RtcpFeedback, RtpReceptionStats, build_whatsapp_rtcp_cname,
+-    parse_sender_report_timing, summarize_rtcp,
++    RTCP_PT_PSFB, RTCP_PT_RTPFB, RtcpFeedback, RtcpReportBlock, RtpReceptionStats,
++    build_whatsapp_rtcp_cname, parse_sender_report_timing, summarize_rtcp,
+ };
+ #[cfg(feature = "voip-mlow")]
+ use super::rtp::RTP_PAYLOAD_TYPE_MLOW_RED;
+@@ -55,6 +55,11 @@ use super::session::{
+ use super::sframe::{SframeIn, SframeSession};
+ use super::{ssrc, stun};
+ use crate::types::group_call::{GroupCallRelay, GroupCallUpdate};
++use crate::voip::e2e_srtp::{E2eSrtpKeys, unprotect_srtcp};
++use crate::voip::hbh_srtp::{HBH_SRTCP_MODES, derive_hbh_srtcp_keys_downlink_for_mode};
++use crate::voip::rtcp::parse_rtcp_sender_ssrc;
++use crate::voip::session::SrtcpReplayState;
++use crate::voip_control::relay_parse::decode_hbh_key;
+ use crate::voip_control::VideoFecConfig;
+ use wacore_binary::Jid;
+ use zeroize::Zeroize;
+@@ -883,6 +888,37 @@ impl SentVideoHistory {
+     }
+ }
+ 
++/// Sends again the video packets a peer lost and asks for. Answered while video is on the wire; a
++/// gated or downgraded plane has nothing it may send. In a group call every participant asks on its
++/// own and gets the same bytes, which the others drop as a replay; the resend limit is per packet.
++fn answer_video_nacks(
++    video: &mut VideoPlaneState,
++    stats: &mut CallMediaStats,
++    outbox: &mut VecDeque<Output>,
++    feedback: &[RtcpFeedback],
++    video_ssrc: u32,
++) {
++    for sequence in nacked_video_sequences(feedback, video_ssrc) {
++        stats.video_nack_requested = stats.video_nack_requested.saturating_add(1);
++        if video.active
++            && !video.send_gated
++            && let Some(packet) = video.sent.resend(sequence)
++        {
++            stats.video_retransmitted = stats.video_retransmitted.saturating_add(1);
++            outbox.push_back(Output::RetransmitVideo(packet));
++        }
++    }
++}
++
++/// The largest share of our video a report says was lost, in 256ths.
++fn video_fraction_lost(blocks: &[RtcpReportBlock], video_ssrc: Option<u32>) -> Option<u8> {
++    blocks
++        .iter()
++        .filter(|block| Some(block.ssrc) == video_ssrc)
++        .map(|block| block.fraction_lost)
++        .max()
++}
++
+ /// The sequence numbers of `video_ssrc` the peer's generic NACKs (RFC 4585 section 6.2.1) ask for:
+ /// each FCI row names one packet and, in its bitmask, the sixteen after it.
+ fn nacked_video_sequences(feedback: &[RtcpFeedback], video_ssrc: u32) -> Vec<u16> {
+@@ -1154,7 +1190,47 @@ fn make_video_plane(
+     })
+ }
+ 
++/// Reads the feedback the relay itself sends about our streams. It is sealed hop by hop with the
++/// relay's `hbh_key`, not with a participant's epoch key, in one of two layouts.
++struct RelayFeedback {
++    keys: Vec<E2eSrtpKeys>,
++    replay: SrtcpReplayState,
++}
++
++impl RelayFeedback {
++    fn new(relay: Option<&GroupCallRelay>) -> Option<Self> {
++        let seed = decode_hbh_key(&relay?.hbh_key)?;
++        Some(Self {
++            keys: HBH_SRTCP_MODES
++                .iter()
++                .filter_map(|mode| derive_hbh_srtcp_keys_downlink_for_mode(&seed, *mode))
++                .collect(),
++            replay: SrtcpReplayState::default(),
++        })
++    }
++
++    fn open(&mut self, packet: &[u8]) -> Option<Vec<u8>> {
++        let sender = parse_rtcp_sender_ssrc(packet)?;
++        let (plain, index) = self
++            .keys
++            .iter()
++            .find_map(|keys| unprotect_srtcp(keys, sender, packet))?;
++        self.replay.accept(sender, index).then_some(plain)
++    }
++}
++
++/// What the clear header of an RTCP packet nobody could open says: type, format, whether its sender
++/// is a participant, and length. Never its content.
++fn unread_rtcp_kind(packet: &[u8], is_participant: bool) -> u32 {
++    let head = |index: usize| u32::from(packet.get(index).copied().unwrap_or_default());
++    (head(1) << 24)
++        | ((head(0) & 0x1f) << 16)
++        | (u32::from(is_participant) << 23)
++        | (packet.len().min(0xffff) as u32)
++}
++
+ struct GroupEngineState {
++    relay_feedback: Option<RelayFeedback>,
+     registry: GroupMediaRegistry,
+     local_device: Jid,
+     // Absent allocation differs from a held allocation whose transaction was unlisted.
+@@ -1582,6 +1658,7 @@ impl CallEngine {
+             video.pipe.set_send_ssrc(stream_ssrcs[3]);
+         }
+         let mut group = GroupEngineState {
++            relay_feedback: RelayFeedback::new(config.initial_update.relay.as_ref()),
+             registry,
+             local_device: config.self_jid,
+             relay_transaction: config
+@@ -1815,10 +1892,11 @@ impl CallEngine {
+             self.commit_group_allocate(now, relay_refresh, false)?;
+         }
+         if advances_relay {
+-            self.group
+-                .as_mut()
+-                .ok_or(GroupMediaError::Pipeline)?
+-                .relay_transaction = relay_transaction;
++            let group = self.group.as_mut().ok_or(GroupMediaError::Pipeline)?;
++            group.relay_transaction = relay_transaction;
++            if let Some(feedback) = RelayFeedback::new(update.relay.as_ref()) {
++                group.relay_feedback = Some(feedback);
++            }
+         }
+         Ok(result)
+     }
+@@ -2007,6 +2085,8 @@ impl CallEngine {
+         media.pipe.commit_send_rekey(audio_rekey);
+         if let (Some(video), Some(rekey)) = (media.video.as_mut(), video_rekey) {
+             video.pipe.commit_send_rekey(rekey);
++            // Packets of the retired epoch cannot be opened by anyone who asks for them now.
++            video.sent = SentVideoHistory::default();
+             // A new group epoch may be the first decryptable media for a recently admitted
+             // participant, so never begin that epoch with a dependent frame.
+             video.keyframe_required = true;
+@@ -3160,6 +3240,41 @@ impl CallEngine {
+         }
+     }
+ 
++    /// Feedback about our video from the relay, which asks on its own for what it lost on the way up.
++    fn on_relay_feedback(&mut self, pkt: &[u8], video_ssrc: Option<u32>) {
++        let Some(group) = self.group.as_mut() else {
++            return;
++        };
++        let opened = group
++            .relay_feedback
++            .as_mut()
++            .and_then(|feedback| feedback.open(pkt));
++        let Some(plain) = opened else {
++            let is_participant =
++                parse_rtcp_sender_ssrc(pkt).is_some_and(|ssrc| group.registry.sends_rtcp(ssrc));
++            self.media_stats.group_rtcp_rejected =
++                self.media_stats.group_rtcp_rejected.saturating_add(1);
++            self.media_stats.group_rtcp_rejected_kind = unread_rtcp_kind(pkt, is_participant);
++            return;
++        };
++        self.media_stats.relay_rtcp = self.media_stats.relay_rtcp.saturating_add(1);
++        let (Some(summary), Some(video_ssrc)) = (summarize_rtcp(&plain), video_ssrc) else {
++            return;
++        };
++        if requests_keyframe(&summary.feedback, video_ssrc) {
++            self.announce_peer_keyframe_request();
++        }
++        if let Some(video) = self.media.as_mut().and_then(|media| media.video.as_mut()) {
++            answer_video_nacks(
++                video,
++                &mut self.media_stats,
++                &mut self.outbox,
++                &summary.feedback,
++                video_ssrc,
++            );
++        }
++    }
++
+     fn on_rtcp(&mut self, now: Millis, pkt: &[u8]) {
+         if self.group.is_some() {
+             if !self.group_epoch_ready() {
+@@ -3181,7 +3296,10 @@ impl CallEngine {
+                 .and_then(|group| group.registry.unprotect_rtcp(pkt))
+             {
+                 Some(media) => media,
+-                None => return,
++                None => {
++                    self.on_relay_feedback(pkt, video_ssrc);
++                    return;
++                }
+             };
+             let Some(summary) = summarize_rtcp(&participant.payload) else {
+                 return;
+@@ -3191,6 +3309,17 @@ impl CallEngine {
+             {
+                 self.announce_peer_keyframe_request();
+             }
++            if let Some(video_ssrc) = video_ssrc
++                && let Some(video) = self.media.as_mut().and_then(|media| media.video.as_mut())
++            {
++                answer_video_nacks(
++                    video,
++                    &mut self.media_stats,
++                    &mut self.outbox,
++                    &summary.feedback,
++                    video_ssrc,
++                );
++            }
+             if let Some((sender, ntp_seconds, ntp_fraction)) =
+                 parse_sender_report_timing(&participant.payload)
+                 && let Some(group) = self.group.as_mut()
+@@ -3217,6 +3346,7 @@ impl CallEngine {
+                     reports_audio: summary.referenced_ssrcs.contains(&audio_ssrc),
+                     reports_video: video_ssrc
+                         .is_some_and(|ssrc| summary.referenced_ssrcs.contains(&ssrc)),
++                    video_fraction_lost: video_fraction_lost(&summary.report_blocks, video_ssrc),
+                     packet_types: summary.packet_types,
+                     sender_ssrc: summary.sender_ssrc,
+                     referenced_ssrcs: summary.referenced_ssrcs,
+@@ -3254,23 +3384,16 @@ impl CallEngine {
+             {
+                 video.pipe.observe_send_loss(block.fraction_lost);
+             }
+-            // The peer lost some of our video and asks for it again. Answered while video is on
+-            // the wire; a gated or downgraded plane has nothing it may send.
+             if let Some(video_ssrc) = video_ssrc
+                 && let Some(video) = m.video.as_mut()
+             {
+-                for sequence in nacked_video_sequences(&summary.feedback, video_ssrc) {
+-                    self.media_stats.video_nack_requested =
+-                        self.media_stats.video_nack_requested.saturating_add(1);
+-                    if video.active
+-                        && !video.send_gated
+-                        && let Some(packet) = video.sent.resend(sequence)
+-                    {
+-                        self.media_stats.video_retransmitted =
+-                            self.media_stats.video_retransmitted.saturating_add(1);
+-                        self.outbox.push_back(Output::RetransmitVideo(packet));
+-                    }
+-                }
++                answer_video_nacks(
++                    video,
++                    &mut self.media_stats,
++                    &mut self.outbox,
++                    &summary.feedback,
++                    video_ssrc,
++                );
+             }
+             if let Some((sender, ntp_seconds, ntp_fraction)) = parse_sender_report_timing(&plain) {
+                 m.audio_reception
+@@ -3284,6 +3407,7 @@ impl CallEngine {
+                 reports_audio: summary.referenced_ssrcs.contains(&audio_ssrc),
+                 reports_video: video_ssrc
+                     .is_some_and(|ssrc| summary.referenced_ssrcs.contains(&ssrc)),
++                video_fraction_lost: video_fraction_lost(&summary.report_blocks, video_ssrc),
+                 packet_types: summary.packet_types,
+                 sender_ssrc: summary.sender_ssrc,
+                 referenced_ssrcs: summary.referenced_ssrcs,
+@@ -4486,6 +4610,14 @@ impl CallEngine {
+             self.outbox.push_back(Output::Transmit(Bytes::from(packet)));
+             return;
+         }
++        if let Some(foreign) = m.foreign_audio.as_mut() {
++            m.foreign_encoded.clear();
++            if foreign.encode_escape(pcm, &mut m.foreign_encoded).is_ok() {
++                let packet = m.pipe.protect_audio(&m.foreign_encoded);
++                self.outbox.push_back(Output::Transmit(Bytes::from(packet)));
++                return;
++            }
++        }
+         // A transient encode failure drops just this frame; the next one resyncs. Counted the same
+         // way the foreign encoder's refusal is: a run of them stops outbound RTP, and every other
+         // counter here watches the inbound direction, so without this the peer stops hearing us
+@@ -4639,17 +4771,13 @@ impl CallEngine {
+         }
+         v.keyframe_required = false;
+         v.keyframe_announced = false;
+-        // A group call's packets belong to one SRTP epoch, which a rekey retires; only a 1:1
+-        // call answers NACKs, so only it keeps them.
+-        let answers_nacks = self.group.is_none();
+         for packet in packets {
+             let packet = Bytes::from(packet);
+             // A repair packet is never asked for again: the peer NACKs video sequence numbers,
+             // and a lost repair packet is only worth what it could have repaired.
+-            if answers_nacks
+-                && !packet
+-                    .get(1)
+-                    .is_some_and(|b| b & 0x7f == RTP_PAYLOAD_TYPE_VIDEO_FEC)
++            if packet
++                .get(1)
++                .is_none_or(|b| b & 0x7f != RTP_PAYLOAD_TYPE_VIDEO_FEC)
+             {
+                 v.sent.record(&packet);
+             }
+@@ -11891,6 +12019,120 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn a_group_participant_gets_lost_video_again_until_the_epoch_changes() {
++        use crate::voip::e2e_srtp::{derive_srtcp_keys_from_raw, protect_srtcp};
++        use crate::voip::rtcp::RTCP_PT_RR;
++
++        let (mut eng, epoch) = group_engine(true);
++        let peer_id = ssrc::format_e2e_srtp_participant_id(PEER_LID);
++        let peer_ssrc = ssrc::derive_wasm_participant_ssrc(
++            "CID",
++            &peer_id,
++            ssrc::WASM_RELAY_STREAM_SLOT_WORDS[0],
++        );
++        let video_ssrc = eng
++            .media
++            .as_ref()
++            .and_then(|media| media.video.as_ref())
++            .expect("video")
++            .pipe
++            .send_ssrc();
++        let sealed = |epoch: &[u8], index, packet: &[u8]| {
++            let keys = derive_srtcp_keys_from_raw(epoch, &peer_id).unwrap();
++            protect_srtcp(&keys, peer_ssrc, index, packet)
++        };
++        let nack = |sequence: u16| {
++            let mut packet = vec![0x81, RTCP_PT_RTPFB, 0, 3];
++            packet.extend_from_slice(&peer_ssrc.to_be_bytes());
++            packet.extend_from_slice(&video_ssrc.to_be_bytes());
++            packet.extend_from_slice(&sequence.to_be_bytes());
++            packet.extend_from_slice(&[0, 0]);
++            packet
++        };
++        eng.start(0, 0);
++        let _ = drain(&mut eng);
++        eng.handle_input(1, Input::VideoFrame(&video_au(4000)));
++        let sent: Vec<Bytes> = drain(&mut eng)
++            .0
++            .into_iter()
++            .filter_map(|output| match output {
++                Output::Transmit(packet)
++                    if parse_rtp_header(&packet)
++                        .is_some_and(|h| h.payload_type == RTP_PAYLOAD_TYPE_H264) =>
++                {
++                    Some(packet)
++                }
++                _ => None,
++            })
++            .collect();
++        assert!(sent.len() >= 3);
++        let lost = parse_rtp_header(&sent[1]).unwrap().sequence_number;
++        let resent = |eng: &mut CallEngine| -> Vec<Bytes> {
++            drain(eng)
++                .0
++                .into_iter()
++                .filter_map(|output| match output {
++                    Output::RetransmitVideo(packet) => Some(packet),
++                    _ => None,
++                })
++                .collect()
++        };
++
++        eng.handle_input(2, Input::RelayPacket(&sealed(&epoch, 1, &nack(lost))));
++        assert_eq!(resent(&mut eng), [sent[1].clone()]);
++        assert_eq!(eng.media_stats().video_retransmitted, 1);
++
++        let seed: Vec<u8> = (1..=30).collect();
++        let relay = GroupCallRelay::builder()
++            .uuid(String::new())
++            .participant_uuid(String::new())
++            .attribute_padding(false)
++            .hbh_key(seed.clone())
++            .endpoints(Vec::new())
++            .build();
++        eng.group.as_mut().unwrap().relay_feedback = RelayFeedback::new(Some(&relay));
++        for (index, mode) in HBH_SRTCP_MODES.into_iter().enumerate() {
++            let sequence = parse_rtp_header(&sent[2 - index * 2]).unwrap().sequence_number;
++            let keys = derive_hbh_srtcp_keys_downlink_for_mode(&seed, mode).unwrap();
++            let from_relay = protect_srtcp(&keys, peer_ssrc, 7 + index as u32, &nack(sequence));
++            eng.handle_input(2, Input::RelayPacket(&from_relay));
++            assert_eq!(resent(&mut eng), [sent[2 - index * 2].clone()]);
++            eng.handle_input(2, Input::RelayPacket(&from_relay));
++            assert!(resent(&mut eng).is_empty(), "a replay is not answered");
++        }
++        assert_eq!(eng.media_stats().relay_rtcp, 2);
++        assert_eq!(eng.media_stats().group_rtcp_rejected_kind >> 24, 205);
++        eng.media_stats.group_rtcp_rejected = 0;
++
++        let mut report = vec![0x81, RTCP_PT_RR, 0, 7];
++        report.extend_from_slice(&peer_ssrc.to_be_bytes());
++        report.extend_from_slice(&video_ssrc.to_be_bytes());
++        report.push(64);
++        report.extend_from_slice(&[0; 19]);
++        eng.handle_input(3, Input::RelayPacket(&sealed(&epoch, 2, &report)));
++        assert!(drain(&mut eng).0.iter().any(|output| matches!(
++            output,
++            Output::Event(CallEvent::RtcpReceived {
++                video_fraction_lost: Some(64),
++                ..
++            })
++        )));
++
++        eng.handle_input(4, Input::RelayPacket(&sealed(&[9; 32], 3, &nack(lost))));
++        assert!(resent(&mut eng).is_empty());
++        assert_eq!(eng.media_stats().group_rtcp_rejected, 1);
++
++        let next = [0x77; 32];
++        eng.apply_group_raw_epoch(8, &next).unwrap();
++        let _ = drain(&mut eng);
++        eng.handle_input(5, Input::RelayPacket(&sealed(&next, 4, &nack(lost))));
++        assert!(
++            resent(&mut eng).is_empty(),
++            "nobody can open a packet of the retired epoch"
++        );
++    }
++
+     #[test]
+     fn a_nack_for_our_video_sends_the_same_packets_again() {
+         use crate::voip::e2e_srtp::{derive_srtcp_keys, protect_srtcp};
+diff --git a/wacore/src/voip/group_media.rs b/wacore/src/voip/group_media.rs
+index 5085657..7e1b131 100644
+--- a/wacore/src/voip/group_media.rs
++++ b/wacore/src/voip/group_media.rs
+@@ -581,6 +581,11 @@ impl GroupMediaRegistry {
+         })
+     }
+ 
++    /// Whether RTCP from `ssrc` belongs to a participant.
++    pub(crate) fn sends_rtcp(&self, ssrc: u32) -> bool {
++        self.rtcp_routes.contains_key(&ssrc)
++    }
++
+     pub fn unprotect_rtcp(&mut self, packet: &[u8]) -> Option<ParticipantMedia> {
+         let ssrc = crate::voip::rtcp::parse_rtcp_sender_ssrc(packet)?;
+         let participant_id = self.rtcp_routes.get(&ssrc)?.clone();
+diff --git a/wacore/src/voip/mlow/analysis.rs b/wacore/src/voip/mlow/analysis.rs
+index fecb872..9a76489 100644
+--- a/wacore/src/voip/mlow/analysis.rs
++++ b/wacore/src/voip/mlow/analysis.rs
+@@ -96,6 +96,10 @@ pub(crate) struct SmplEncoderState {
+ /// Assumed encoder bitrate for the active MLow 1:1 config (the recorded capture's main rate is not
+ /// known a priori; this drives the per-subframe pulse budget via the bitrate controller).
+ const SMPL_MAIN_BIT_RATE: i32 = 20000;
++/// Music mode: the highest rate the pulse curves of the bitrate controller cover.
++const SMPL_MUSIC_BIT_RATE: i32 = 30000;
++/// Music mode: RMS of the int16 input (about -55 dBFS) under which a frame is still silence.
++const SMPL_MUSIC_FLOOR_RMS: f32 = 60.0;
+ const SMPL_COMPLEXITY: i32 = 8;
+ 
+ const SMPL_CELP_LOW_RATE: bool = false;
+@@ -214,9 +218,17 @@ pub(crate) fn smpl_analyze_frame_st(
+         .vad
+         .get_or_insert_with(super::smpl_vad::SmplVadState::new)
+         .process_packet(vad_pcm, SMPL_INTF_LEN);
+-    let sp_act_prob = vad.vad_results;
+-    let coded_as_active_voice = vad.coded_as_active_voice;
+-    let speech_detected = vad.speech_detected;
++    // Music: the detector takes quiet or steady passages for background noise, which halves their
++    // pulses. Anything above the floor is coded as active voice instead.
++    let energy = vad_pcm
++        .iter()
++        .map(|&s| f32::from(s) * f32::from(s))
++        .sum::<f32>()
++        / need as f32;
++    let music = super::music_mode() && energy > SMPL_MUSIC_FLOOR_RMS * SMPL_MUSIC_FLOOR_RMS;
++    let sp_act_prob = if music { [1.0; 3] } else { vad.vad_results };
++    let coded_as_active_voice = music || vad.coded_as_active_voice;
++    let speech_detected = music || vad.speech_detected;
+ 
+     // Encoder input high-pass (ARMA2, fcorner 35 Hz), matching the real encoder. Removes the
+     // low-frequency content the decoder's de-emphasis would otherwise over-amplify; the residual the
+@@ -680,7 +692,11 @@ fn run_celp_subframes(
+         internal_sample_rate: 16000,
+         payload_size_ms: 60,
+         fec_bit_rate: 0,
+-        main_bit_rate: SMPL_MAIN_BIT_RATE,
++        main_bit_rate: if super::music_mode() {
++            SMPL_MUSIC_BIT_RATE
++        } else {
++            SMPL_MAIN_BIT_RATE
++        },
+         complexity: SMPL_COMPLEXITY,
+         use_fec_rate_compensation: 0,
+         use_dtx: 0,
+diff --git a/wacore/src/voip/mlow/mod.rs b/wacore/src/voip/mlow/mod.rs
+index db059d8..fa5f32d 100644
+--- a/wacore/src/voip/mlow/mod.rs
++++ b/wacore/src/voip/mlow/mod.rs
+@@ -51,4 +51,16 @@ mod toc;
+ #[doc(hidden)]
+ pub use analysis::stage_bench;
+ pub use decoder::{MlowDecoder, MlowFrameReport};
++
++static MUSIC_MODE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
++
++/// Tunes every encoder of the process for music instead of speech: 30 kbps and no silence detector.
++pub fn set_music_mode(on: bool) {
++    MUSIC_MODE.store(on, core::sync::atomic::Ordering::Relaxed);
++}
++
++pub(crate) fn music_mode() -> bool {
++    MUSIC_MODE.load(core::sync::atomic::Ordering::Relaxed)
++}
++
+ pub use encode::{MlowEncoder, MlowError};
+diff --git a/wacore/src/voip/session.rs b/wacore/src/voip/session.rs
+index 602b6f1..d4bba0d 100644
+--- a/wacore/src/voip/session.rs
++++ b/wacore/src/voip/session.rs
+@@ -79,12 +79,12 @@ impl SrtcpReplayWindow {
+ }
+ 
+ #[derive(Default)]
+-struct SrtcpReplayState {
++pub(crate) struct SrtcpReplayState {
+     streams: Vec<(u32, SrtcpReplayWindow)>,
+ }
+ 
+ impl SrtcpReplayState {
+-    fn accept(&mut self, sender_ssrc: u32, index: u32) -> bool {
++    pub(crate) fn accept(&mut self, sender_ssrc: u32, index: u32) -> bool {
+         if let Some((_, window)) = self
+             .streams
+             .iter_mut()
+diff --git a/wacore/src/voip_control/events.rs b/wacore/src/voip_control/events.rs
+index 2bf97a7..9c39864 100644
+--- a/wacore/src/voip_control/events.rs
++++ b/wacore/src/voip_control/events.rs
+@@ -111,6 +111,8 @@ pub enum CallEvent {
+         referenced_ssrcs: Vec<u32>,
+         reports_audio: bool,
+         reports_video: bool,
++        /// Share of our video the sender lost since its last report, in 256ths.
++        video_fraction_lost: Option<u8>,
+         report_blocks: Vec<MediaRtcpReportBlock>,
+         feedback: Vec<MediaRtcpFeedback>,
+     },
+diff --git a/wacore/src/voip_control/media_stats.rs b/wacore/src/voip_control/media_stats.rs
+index 70dc003..8567bd4 100644
+--- a/wacore/src/voip_control/media_stats.rs
++++ b/wacore/src/voip_control/media_stats.rs
+@@ -384,6 +384,11 @@ fn window_delta(now: &CallMediaStats, then: &CallMediaStats) -> CallMediaStats {
+         video_retransmitted: now
+             .video_retransmitted
+             .saturating_sub(then.video_retransmitted),
++        group_rtcp_rejected: now
++            .group_rtcp_rejected
++            .saturating_sub(then.group_rtcp_rejected),
++        group_rtcp_rejected_kind: now.group_rtcp_rejected_kind,
++        relay_rtcp: now.relay_rtcp.saturating_sub(then.relay_rtcp),
+         video_access_units_completed: now
+             .video_access_units_completed
+             .saturating_sub(then.video_access_units_completed),
+diff --git a/wacore/src/voip_control/mod.rs b/wacore/src/voip_control/mod.rs
+index 76d1fd7..0474db9 100644
+--- a/wacore/src/voip_control/mod.rs
++++ b/wacore/src/voip_control/mod.rs
+@@ -634,6 +634,16 @@ pub struct MediaStats {
+     /// and transport failures can still prevent delivery.
+     #[builder(default)]
+     pub video_retransmitted: u32,
++    /// Group RTCP that neither a participant's key nor the relay's opened.
++    #[builder(default)]
++    pub group_rtcp_rejected: u32,
++    /// Clear header of the last of those: type in the top byte, then whether a participant sent it
++    /// (bit 23), format (bits 16-20) and length. Zero when there was none.
++    #[builder(default)]
++    pub group_rtcp_rejected_kind: u32,
++    /// Feedback read from the relay itself, sealed with its hop-by-hop key.
++    #[builder(default)]
++    pub relay_rtcp: u32,
+     /// Access units the peer's video reassembled into and handed on, before the application's sink.
+     ///
+     /// The baseline every other reassembly counter below is read against: packets that arrived

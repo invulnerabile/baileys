@@ -74,6 +74,7 @@ call.receiver.video().pipe(recording)
 ```
 
 - `createVideoResource` re-encodes any input FFmpeg can read with libx264. `VideoStreamType.Raw` takes yuv420p frames and `VideoStreamType.H264` passes a Baseline stream through untouched.
+- `minBitrate` makes the video start at that rate, rise to `bitrate` in a few keyframe intervals, and drop again while receivers report lost video. Without it the rate is fixed.
 - `offer.accept({ video: true })` answers a video call with video. A voice call can be upgraded: `call.startVideo()` asks the peer, and when the peer asks, `call` emits `videoUpgradeRequest` and `call.acceptVideo()` answers it.
 - `call.stopVideo()` stops sending; the peer's video keeps arriving. `call.resumeVideo()` turns it back on.
 - When the engine needs a keyframe (a new receiver, packet loss), the subscribed `VideoPlayer` makes one. `call.requestKeyframe()` asks the other side for one, and `receiver.video()` does it for you when a stream starts.
@@ -138,6 +139,21 @@ PCM at the package boundary is signed 16-bit little-endian, mono, 16 kHz, in 60 
 ### Codecs
 
 Calls use MLow, WhatsApp's own codec. Some clients send standard Opus instead, mostly in group calls; this package decodes and encodes it in WebAssembly with [opus1](https://github.com/RealEffect/opus1), a pure Rust port of libopus. `call.stats().foreignFramesDecoded` counts the Opus frames it decoded.
+
+MLow is made for speech, so music sounds poor in it. `setAudioMode()` changes how the audio you send is coded:
+
+```ts
+const calls = createCallManager(sock, { audioMode: 'opus' })
+calls.setAudioMode('voice') // also during a call
+```
+
+| Mode | What is sent |
+| --- | --- |
+| `voice` (default) | MLow at 20 kbps with silence detection, like WhatsApp's own clients |
+| `music` | MLow at 30 kbps without silence detection |
+| `opus` | Opus CELT at 64 kbps inside MLow's Opus escape |
+
+The mode applies to every call of the process.
 
 ### Android logins
 

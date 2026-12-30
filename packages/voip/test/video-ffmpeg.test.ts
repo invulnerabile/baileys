@@ -45,7 +45,7 @@ async function drain(
 	return frames
 }
 
-function testsrc(seconds: number, options: { keyframeInterval?: number } = {}) {
+function testsrc(seconds: number, options: Partial<Parameters<typeof createVideoResource>[1]> = {}) {
 	return createVideoResource(`testsrc=size=320x240:rate=15:duration=${seconds}`, {
 		width: 320,
 		height: 240,
@@ -107,7 +107,7 @@ test('requestKeyframe restarts the encoder for an IDR soon after, without losing
 	assert.equal(resource.requestKeyframe(), false)
 })
 
-test('keyframe requests from many receivers share one IDR a second', { skip }, async () => {
+test('keyframe requests from many receivers share one IDR a second, after a quick first one', { skip }, async () => {
 	const resource = testsrc(6, { keyframeInterval: 300 })
 	const frames = await drain(resource, () => void resource.requestKeyframe())
 
@@ -115,7 +115,50 @@ test('keyframe requests from many receivers share one IDR a second', { skip }, a
 	const keyframes = keyframeIndexes(frames)
 	const gaps = keyframes.slice(1).map((index, i) => index - keyframes[i]!)
 	assert.ok(keyframes.length >= 4, `only ${keyframes.length} IDRs`)
-	assert.ok(Math.min(...gaps) >= 15, `IDRs at ${keyframes}`)
+	assert.ok(gaps[0]! <= 7, `IDRs at ${keyframes}`)
+	assert.ok(Math.min(...gaps.slice(1)) >= 15, `IDRs at ${keyframes}`)
+})
+
+/** Bytes per frame of each stretch between IDRs. */
+function sizes(frames: VideoFrame[]): number[] {
+	const starts = [...keyframeIndexes(frames), frames.length]
+	return starts.slice(1).map((end, i) => {
+		const part = frames.slice(starts[i], end)
+		return part.reduce((sum, frame) => sum + frame.data.length, 0) / part.length
+	})
+}
+
+const noise = { inputArgs: ['-f', 'lavfi'], width: 320, height: 240, fps: 15, bitrate: 1_200_000, minBitrate: 300_000 }
+const noisy = (seconds: number) => `testsrc=size=320x240:rate=15:duration=${seconds},noise=alls=80:allf=t`
+
+test('the bitrate rises from minBitrate at the periodic IDRs, without adding any', { skip }, async () => {
+	const frames = await drain(createVideoResource(noisy(6), { ...noise, keyframeInterval: 15 }))
+	assert.equal(frames.length, 90)
+	assert.deepEqual(keyframeIndexes(frames), [0, 15, 30, 45, 60, 75])
+	const [first, second, third, fourth, , last] = sizes(frames) as [number, number, number, number, number, number]
+	assert.ok(second > first * 1.2 && third > second * 1.2 && fourth > third * 1.2, `sizes ${sizes(frames)}`)
+	assert.ok(last > first * 2.5, `sizes ${sizes(frames)}`)
+})
+
+test('reported loss lowers the bitrate, keyframe requests do not', { skip }, async () => {
+	const play = (loss: number) => {
+		const resource = createVideoResource(noisy(16), { ...noise, keyframeInterval: 30 })
+		return drain(resource, (_frame, index) => {
+			if (index < 135) return
+			resource.requestKeyframe()
+			resource.reportLoss(loss)
+		})
+	}
+
+	const [clean, lossy, none] = await Promise.all([
+		play(0.03),
+		play(0.3),
+		drain(createVideoResource(noisy(16), { ...noise, keyframeInterval: 30 }))
+	])
+	assert.deepEqual([clean.length, lossy.length], [none.length, none.length])
+	const tail = (frames: VideoFrame[]) => frames.slice(-45).reduce((sum, frame) => sum + frame.data.length, 0)
+	assert.ok(tail(lossy) < tail(none) * 0.7, `${tail(lossy)} against ${tail(none)}`)
+	assert.ok(tail(clean) > tail(none) * 0.8, `${tail(clean)} against ${tail(none)}`)
 })
 
 test('a keyframe request is already answered while a periodic IDR waits to be read', { skip }, async () => {
@@ -124,6 +167,20 @@ test('a keyframe request is already answered while a periodic IDR waits to be re
 		if (index === 19) resource.requestKeyframe()
 	})
 	assert.deepEqual(keyframeIndexes(frames), [0, 20, 40])
+})
+
+test('1080p is encoded frame for frame at level 4.0', { skip }, async () => {
+	const frames = await drain(
+		createVideoResource('testsrc=size=1920x1080:rate=20:duration=1', {
+			width: 1920,
+			height: 1080,
+			fps: 20,
+			inputArgs: ['-f', 'lavfi']
+		})
+	)
+	assert.equal(frames.length, 20)
+	const sps = splitNalUnits(frames[0]!.data).find(nal => nalType(nal) === NalUnitType.Sps)!
+	assert.equal(spsCodec(sps).level, 40)
 })
 
 test('Raw yuv420p input is encoded frame for frame', { skip }, async () => {

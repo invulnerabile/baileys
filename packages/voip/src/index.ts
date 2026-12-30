@@ -34,6 +34,7 @@ export type {
 	WaitingRoom,
 	WaitingRoomUser
 } from './wire.js'
+export type { AudioMode } from './wasm.js'
 export { CallReceiver, SpeakingMap, type EndBehavior } from './receiver.js'
 export {
 	AudioPlayer,
@@ -81,9 +82,10 @@ export {
 } from './annexb.js'
 export { entersState } from './util.js'
 export { FRAME_MS, FRAME_SAMPLES, SAMPLE_RATE } from './audio.js'
-export { createNodeDialer } from './relay/auto.js'
+export { createNodeDialer, type NodeDialerOptions } from './relay/auto.js'
 export { createNodeDatachannelDialer } from './relay/node.js'
 export { createBrowserDatachannelDialer } from './relay/browser.js'
 export { createUdpDialer } from './relay/udp.js'
+export { renewOnJoin } from './relay/renew.js'
 export type { RelayDialer, RelayEndpoint, RelayChannel, RelayEvents } from './host.js'
 export type { RelayDialerOptions, RelaySendStats } from './relay/connection.js'

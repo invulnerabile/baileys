@@ -33,6 +33,14 @@ export type WACallEvent = {
 	date: Date
 	/** Whether it is a video call. */
 	isVideo?: boolean
+	/** Whether it is a voice chat of a group, which people join when they want. Only known from the offer on. */
+	isVoiceChat?: boolean
+	/** Whether people can still join it. */
+	joinable?: boolean
+	/** Whether the call was already over when the offer arrived. */
+	isEnded?: boolean
+	/** Why it does not ring, as WhatsApp names it, such as `'lightweight'` or `'vc_init'`. */
+	silenceReason?: string
 	/** What happened. */
 	status: WACallUpdateType
 	/** Whether it happened while this device was offline. */

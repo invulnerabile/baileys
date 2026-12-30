@@ -1,0 +1,197 @@
+{
+	"types": [
+		{
+			"parent": "Message",
+			"name": "SyncRequestMutationRetry",
+			"body": [
+				"repeated Collection collections = 1;",
+				"optional uint32 count = 2;",
+				"message Collection {",
+				"    optional string name = 1;",
+				"    optional uint64 storedSyncdVersion = 2;",
+				"}"
+			],
+			"source": "Android 2.27.1.71",
+			"note": "nomi dei tipi dedotti; campi, numeri e tipi letti dall'APK"
+		},
+		{
+			"parent": "SessionStructure",
+			"name": "PendingKyberPreKey",
+			"body": [
+				"optional uint32 preKeyId = 1;",
+				"optional bytes ciphertext = 2;"
+			],
+			"source": "Android 2.27.1.71",
+			"note": "nome del tipo dedotto"
+		},
+		{
+			"parent": "",
+			"name": "LIDMigrationMapping",
+			"body": [
+				"uint64 pn = 1;",
+				"uint64 assignedLid = 2;",
+				"optional uint64 latestLid = 3;"
+			],
+			"source": "iOS 26.49.75",
+			"note": "tolto da Web; contenuto di LIDMigrationMappingSyncMessage"
+		},
+		{
+			"parent": "",
+			"name": "LIDMigrationMappingSyncPayload",
+			"body": [
+				"repeated LIDMigrationMapping pnToLidMappings = 1;",
+				"optional uint64 chatDbMigrationTimestamp = 2;"
+			],
+			"source": "iOS 26.49.75",
+			"note": "tolto da Web"
+		},
+		{
+			"parent": "",
+			"name": "SyncdSnapshotRecovery",
+			"body": [
+				"optional SyncdVersion version = 1;",
+				"optional string collectionName = 2;",
+				"repeated SyncdPlainTextRecord mutationRecords = 3;",
+				"optional bytes collectionLthash = 4;"
+			],
+			"source": "Android 2.27.1.71 + iOS 26.49.75",
+			"note": "tolto da Web"
+		},
+		{
+			"parent": "",
+			"name": "SyncdPlainTextRecord",
+			"body": [
+				"optional SyncActionData value = 1;",
+				"optional bytes keyId = 2;",
+				"optional bytes mac = 3;"
+			],
+			"source": "Android 2.27.1.71 + iOS 26.49.75",
+			"note": "tolto da Web"
+		}
+	],
+	"members": [
+		{
+			"parent": "Message.AlbumMessage",
+			"line": "optional string caption = 1;",
+			"source": "Android 2.27.1.71 + iOS 26.49.75"
+		},
+		{
+			"parent": "Message.ExtendedTextMessage",
+			"line": "optional string canonicalUrl = 4;",
+			"source": "iOS 26.49.75"
+		},
+		{
+			"parent": "Message.OrderMessage",
+			"line": "optional string fieldstatsFunnelId = 14;",
+			"source": "iOS 26.49.75"
+		},
+		{
+			"parent": "Message.PeerDataOperationRequestResponseMessage.PeerDataOperationResult.LinkPreviewResponse",
+			"line": "optional string canonicalUrl = 5;",
+			"source": "iOS 26.49.75"
+		},
+		{
+			"parent": "HydratedTemplateButton.HydratedURLButton",
+			"line": "optional bool webviewInteraction = 5;",
+			"source": "Android 2.27.1.71 + iOS 26.49.75"
+		},
+		{
+			"parent": "Message",
+			"line": "optional NewsletterFollowerInviteMessage newsletterFollowerInviteMessage = 108;",
+			"source": "Android 2.27.1.71",
+			"note": "stessa classe di newsletterFollowerInviteMessageV2 (113)"
+		},
+		{
+			"parent": "Message.ProtocolMessage",
+			"line": "optional SyncRequestMutationRetry syncRequestMutationRetry = 34;",
+			"source": "Android 2.27.1.71",
+			"note": "nome del tipo dedotto dal campo"
+		},
+		{
+			"parent": "BotPluginMetadata",
+			"line": "optional uint32 pluginVersion = 8;",
+			"source": "Android 2.27.1.71"
+		},
+		{
+			"parent": "GroupRootKeyShareEntry",
+			"line": "optional int64 expiryTimestampMs = 3;",
+			"source": "Android 2.27.1.71"
+		},
+		{
+			"parent": "SessionStructure",
+			"line": "optional PendingKyberPreKey pendingKyberPreKey = 14;",
+			"source": "Android 2.27.1.71",
+			"note": "nome del tipo dedotto dal campo; solo archivio locale"
+		},
+		{
+			"parent": "VerifiedNameCertificate.Details",
+			"line": "optional uint64 expires = 3;",
+			"source": "iOS 26.49.75"
+		},
+		{
+			"parent": "VerifiedNameCertificate.Details",
+			"line": "optional string industry = 5;",
+			"source": "iOS 26.49.75"
+		},
+		{
+			"parent": "VerifiedNameCertificate.Details",
+			"line": "optional string city = 6;",
+			"source": "iOS 26.49.75"
+		},
+		{
+			"parent": "VerifiedNameCertificate.Details",
+			"line": "optional string country = 7;",
+			"source": "iOS 26.49.75"
+		},
+		{
+			"parent": "VerifiedNameCertificate.Details",
+			"line": "optional uint64 aggregatorId = 9;",
+			"source": "iOS 26.49.75"
+		},
+		{
+			"parent": "VerifiedNameCertificate.Details",
+			"line": "optional uint64 lastUpdated = 11;",
+			"source": "iOS 26.49.75"
+		},
+		{
+			"parent": "Message.ProtocolMessage.Type",
+			"line": "BOT_UNLINK_MESSAGE = 33;",
+			"source": "iOS 26.49.75"
+		},
+		{
+			"parent": "Message.ProtocolMessage.Type",
+			"line": "SYNC_REQUEST_MUTATION_RETRY = 38;",
+			"source": "Android 2.27.1.71"
+		},
+		{
+			"parent": "HistorySync.HistorySyncType",
+			"line": "NO_HISTORY = 7;",
+			"source": "Android 2.27.1.71 + iOS 26.49.75"
+		},
+		{
+			"parent": "Message.CallLogMessage.CallOutcome",
+			"line": "SILENCED_BY_APP_SETTING_MUTE_CALLS = 8;",
+			"source": "iOS 26.49.75"
+		},
+		{
+			"parent": "Message.CallLogMessage.CallOutcome",
+			"line": "SILENCED_BY_APP_SETTING_MUTE_RINGTONE = 9;",
+			"source": "iOS 26.49.75"
+		},
+		{
+			"parent": "Message.CallLogMessage.CallOutcome",
+			"line": "SILENCED_BY_GROUP_SETTING_MUTE_CALLS = 10;",
+			"source": "iOS 26.49.75"
+		},
+		{
+			"parent": "WebMessageInfo.StubType",
+			"line": "PRIVATE_AI_MODE_ENABLED = 278;",
+			"source": "Android 2.27.1.71 + iOS 26.49.75"
+		},
+		{
+			"parent": "WebMessageInfo.StubType",
+			"line": "PRIVATE_AI_MODE_DISABLED = 279;",
+			"source": "Android 2.27.1.71 + iOS 26.49.75"
+		}
+	]
+}

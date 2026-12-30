@@ -60,6 +60,18 @@ export interface CallStats {
 	videoSinkDropped: number
 	videoRtpLost: number
 	peerKeyframeRequests: number
+	/** Video packets of ours the others lost and asked for again, and how many went out again. */
+	videoNackRequested: number
+	videoRetransmitted: number
+	/** Feedback in a group call that neither a participant's key nor the relay's opened. */
+	groupRtcpRejected: number
+	/**
+	 * Clear header of the last of those: RTCP type in the top byte, bit 23 when a participant sent it,
+	 * format in bits 16 to 20 and length in the low 16. Zero when there was none.
+	 */
+	groupRtcpRejectedKind: number
+	/** Feedback read from the relay itself in a group call. */
+	relayRtcp: number
 	/** Microphone frames dropped because the engine queue was full. */
 	framesDropped: number
 	/** Video access units dropped because the engine queue was full. */
@@ -101,7 +113,7 @@ const userOf = (jid: string) => jid.replace(/:\d+@/, '@')
  *   `keyframeNeeded()` when the engine wants an IDR from us
  * - group: `rosterUpdate(roster)`, `participantJoin(participant)`, `participantLeave(participant)`,
  *   `handRaised(jid, raised)`, `reaction(reaction)`, `screenShare(jid, state)`,
- *   `waitingRoom(room)`
+ *   `waitingRoom(room)`, `relayRenewed()` once someone who joined can receive us
  */
 export class Call extends EventEmitter {
 	readonly receiver: CallReceiver
@@ -440,6 +452,13 @@ export class Call extends EventEmitter {
 		if (this.direction === 'outgoing' && this.current.status === CallStatus.Offering) this.setStatus(CallStatus.Ringing)
 	}
 
+	/** @internal Our media goes through a new relay channel: whoever just joined needs a picture to start from. */
+	relayRenewed(): void {
+		if (this.current.status === CallStatus.Ended) return
+		this.videoPlayer?.requestKeyframe()
+		this.emit('relayRenewed')
+	}
+
 	/** @internal The socket closed; the engine is ending every call locally. */
 	connectionLost(): void {
 		this.lostConnection = true
@@ -588,6 +607,12 @@ export class Call extends EventEmitter {
 				this.videoPlayer?.requestKeyframe()
 				this.emit('keyframeNeeded')
 				break
+			case 'rtcp': {
+				const { videoLoss } = event as { videoLoss?: number }
+				if (videoLoss !== undefined) this.videoPlayer?.reportLoss(videoLoss)
+				break
+			}
+
 			case 'peerVideoStateChanged': {
 				const { source, state, upgradeRequest } = event as {
 					source: string

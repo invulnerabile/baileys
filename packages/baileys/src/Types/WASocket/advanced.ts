@@ -10,7 +10,7 @@ import type { BinaryInfo } from '../../WAM/BinaryInfo'
 import type { USyncQuery, USyncQueryResult } from '../../WAUSync'
 import type { GhostMessageRecord, LIDMapping } from '../Auth'
 import type { WAPatchCreate, WAPatchName } from '../Chat'
-import type { MessageUpsertType, WAMessage } from '../Message'
+import type { GroupTargets, MessageUpsertType, WAMessage, WAMessageKey } from '../Message'
 import type { SignalRepositoryWithLIDStore } from '../Signal'
 import type { CacheStore, PossiblyExtendedCacheStore } from '../Socket'
 import type { UsernameUpdate } from '../Username'
@@ -180,13 +180,18 @@ export type WASocketAdvanced = {
 	 */
 	uploadPreKeys: (count?: number) => Promise<void>
 
-	/** Uploads one-time keys if the server is running low. Errors are logged, not thrown. */
+	/**
+	 * Uploads one-time keys if the server is running low. Errors are logged, not thrown. After an upload that got no
+	 * confirmation, it waits ten minutes or more before the next one.
+	 */
 	uploadPreKeysToServerIfRequired: () => Promise<void>
 
 	/**
-	 * Checks this device's keys on the server, and uploads new ones if the server has none.
+	 * Compares the keys the server has for this device with the local ones, and uploads new ones if they differ. It
+	 * waits 6 hours after such an upload before the next one, also after a restart. Baileys calls it after each login, once the connection is
+	 * open. A call during a check waits for that check.
 	 *
-	 * @throws `Error` if the server had no keys, even though new ones were uploaded
+	 * @throws `Boom` with status 502 if the reply is incomplete. Nothing is uploaded then.
 	 */
 	digestKeyBundle: () => Promise<void>
 
@@ -249,6 +254,8 @@ export type WASocketAdvanced = {
 	 * @param statusSessionMode - the status privacy mode to report; from `getStatusSessionMode` in the config by
 	 * default
 	 * @param decodedStatusKind - what kind of status it is, if it is one
+	 * @throws `Boom` 428 if there is no connection when the request is ready to be sent, or if a connection
+	 * ended in the meantime. At the retry limit there is no request to send, so that is not an error then
 	 */
 	sendRetryRequest: (
 		node: BinaryNode,
@@ -374,17 +381,37 @@ export type WASocketAdvanced = {
 	/** Messages asked from the phone: `placeholderResendCache` from the config, or a cache of its own. */
 	placeholderResendCache: CacheStore
 
+	/**
+	 * Sends any of WhatsApp Web's GraphQL requests that has no method of its own.
+	 *
+	 * @param name - its name, one of the keys of `operations` in `protococktail/mex`, which also lists the variables
+	 * @param variables - what to send with it
+	 * @returns WhatsApp's raw answer
+	 * @throws `Boom` 400 for a name or a variable that WhatsApp Web doesn't have
+	 *
+	 * @example
+	 * ```ts
+	 * const profile = await sock.mexQuery('WAWebMexFetchNewsletterAdminInfoJobQuery', { newsletter_id: jid })
+	 * ```
+	 */
+	mexQuery: <T = unknown>(name: string, variables?: Record<string, unknown>) => Promise<T>
+
 	/** Finds both forms of a person's JID: the phone number and the LID, as far as WhatsApp gives them. */
 	resolveJid: (jid: string) => Promise<{ pn?: string; lid?: string }>
 
 	/** Gives the group's sender key to every member again on the next send. With `rotate`, makes a new key too. */
 	resetGroupSenderKeys: (jid: string, options?: { rotate?: boolean }) => Promise<void>
 
-	/** Lets the other members read a ghost message, or only `jids` when given. */
+	/**
+	 * Lets the other members read a ghost message, or only the ones of `targets` when given.
+	 *
+	 * @param message - the key of the ghost message, or its ID
+	 * @returns how many people it reached, and how many it did not
+	 */
 	revealGhostMessage: (
 		jid: string,
-		messageId: string,
-		jids?: string[]
+		message: string | WAMessageKey,
+		targets?: GroupTargets
 	) => Promise<{ delivered: number; failed: number }>
 
 	/** Finds a ghost message you sent to the group, or `undefined` for any other message. */

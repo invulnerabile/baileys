@@ -2,7 +2,7 @@
 
 The Rust and WebAssembly core of [`baileys`](../baileys): binary protocol, Noise, Signal, app state and message secret crypto. It is built on [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust).
 
-This package started as `whatsapp-rust-bridge` by João Lucas. It is now developed and published from the Baileys monorepo as `baileys-core`. Each release also goes out as `@whiskeysockets/baileys-core` with the same contents, so existing installs keep getting updates. `THIRD_PARTY_LICENSES.md` in the published package lists the licenses of the Rust crates compiled into the WASM.
+This package started as `whatsapp-rust-bridge` by João Lucas. It is now developed and published from the Baileys monorepo as `baileys-core`. `THIRD_PARTY_LICENSES.md` in the published package lists the licenses of the Rust crates compiled into the WASM.
 
 This package is developed inside the [Baileys monorepo](https://github.com/invulnerabile/baileys) under `packages/core/` and published independently to npm.
 

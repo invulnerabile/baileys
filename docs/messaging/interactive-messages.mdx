@@ -124,12 +124,9 @@ const button = { name: 'review_and_pay', buttonParamsJson: JSON.stringify(params
 const sameButton = { name: 'review_and_pay', params }
 ```
 
-The typed `single_select` button opens a list. iPhone and Android show it in two cases:
+The typed `single_select` button opens a list. iPhone shows it only next to other lists, with or without `bottomSheet`.
 
-- every button of the message is a `single_select`, with or without `bottomSheet`;
-- the message has one `quick_reply` and one `single_select`, a `body`, and no `bottomSheet`, media, offer or subtitle. Baileys sends this one as a `buttonsMessage`.
-
-In any other mix with quick replies, Baileys turns the replies into the rows of one more list. The answer carries the same ID. That list takes the text of the reply, or `Menu` when there are more; set `repliesTitle` in `nativeFlow` to name it. A list next to a link, copy or call button is refused with an error, because iPhone hides the message: send two. Android hides a list sent with `viewOnce`. WhatsApp Web shows none of these; [Lists](#lists) show everywhere.
+With quick replies next to a list, Baileys turns the replies into the rows of one more list. The answer carries the same ID. That list takes the text of the reply, or `Menu` when there are more; set `repliesTitle` in `nativeFlow` to name it. A list next to a link, copy or call button is refused with an error, because iPhone hides the message: send two. Phones hide a list sent with `viewOnce`, so Baileys leaves it out. WhatsApp Web shows none of these; [Lists](#lists) show everywhere.
 
 The typed `send_location` button asks for a location. Send it as the only button: iPhone hides a message that has another one next to it. `requestLocation` is the alternative without a button of your own.
 
@@ -150,10 +147,11 @@ await sock.sendMessage(jid, {
 	interactive: {
 		body: 'What do you need?',
 		nativeFlow: {
-			bottomSheet: { buttonText: 'Open the menu', title: 'Commands', outside: 1, dividers: [2] },
+			bottomSheet: { buttonText: 'Open the menu', title: 'Commands', outside: 1 },
 			buttons: [
 				{ type: 'quick_reply', id: '.info', text: 'Info' },
 				{ type: 'quick_reply', id: '.ping', text: 'Ping' },
+				{ type: 'divider' },
 				{ type: 'cta_url', text: 'Source code', url: 'https://github.com/invulnerabile/baileys' }
 			]
 		}
@@ -162,7 +160,7 @@ await sock.sendMessage(jid, {
 ```
 
 - `outside` is how many buttons, from the first, also stay in the message. The sheet needs at least 2 more: without them Android shows every button and no sheet. Defaults to 0. This was read in the code of WhatsApp for Android; how iPhone draws it is not verified.
-- `dividers` are the indices, from 0, of the buttons that start a new group.
+- `{ type: 'divider' }` between two buttons starts a new group. `dividers` in `bottomSheet` does the same with the indices, from 0, of the buttons that start one.
 
 A message can have up to 20 buttons, in a sheet or not. iPhone hides one with more, so Baileys refuses it. Baileys also refuses an unknown key, and a button or a row without its text or ID.
 
@@ -249,7 +247,7 @@ Taps on these buttons arrive as a `templateButtonReplyMessage`, like any native 
 Baileys still sends these, but some or all apps don't show them when they come from a linked device:
 
 - **`template` (`templateMessage`)**: WhatsApp only shows templates that its server marks with an `<hsm>` node, which it adds for official WhatsApp Business API senders. Prefer `interactive` or `replyButtons`.
-- **`single_select` buttons**: WhatsApp Web asks the user to open the phone, and iPhone shows them only next to other lists or one `quick_reply`. `list` shows everywhere.
+- **`single_select` buttons**: WhatsApp Web asks the user to open the phone, and iPhone shows them only next to other lists. `list` shows everywhere.
 - **`send_location` buttons**: WhatsApp Web asks the user to open the phone. iPhone shows one only when it is the only button.
 - **`cta_reminder` buttons**: iPhone never shows them, and Android shows them without text. Send an event with `reminderOffsetSec` instead.
 
@@ -350,8 +348,7 @@ WhatsApp Desktop for Windows runs WhatsApp Web and shares its behavior. WhatsApp
 | `cta_catalog`, `catalog_message`, order, payment, booking, signup, form and `galaxy_message` flows | Renders when parameters match and flow is enabled | Depends on flow parameters and flags | Depends on flow parameters and flags | Depends on flow parameters and flags | Depends on flow parameters and flags |
 | `template` | Does not render | Does not render | Does not render | Does not render | Does not render |
 | Only `single_select` buttons, with or without `bottomSheet` (tested in a group) | Asks to open the phone | Renders | Not verified | Renders | Not verified |
-| One `quick_reply` and one `single_select` (tested in a group) | Does not render | Renders | Not verified | Renders | Not verified |
-| Other mixes of `single_select` and `quick_reply` | Sent as lists only | Sent as lists only | Sent as lists only | Sent as lists only | Sent as lists only |
+| Mixes of `single_select` and `quick_reply` | Sent as lists only | Sent as lists only | Sent as lists only | Sent as lists only | Sent as lists only |
 | `single_select` with any other button | Rejected (400) | Rejected (400) | Rejected (400) | Rejected (400) | Rejected (400) |
 | `send_location`, alone | Asks to open the phone | Not verified | Not verified | Renders | Not verified |
 | Raw `buttonsMessage` | Rejected (400) | Rejected (400) | Rejected (400) | Rejected (400) | Rejected (400) |
@@ -362,7 +359,7 @@ WhatsApp Desktop for Windows runs WhatsApp Web and shares its behavior. WhatsApp
 `sendMessage` and `relayMessage` add the `<biz>` node WhatsApp expects next to these messages, and decide it in one place, `getBizNodeForMessage`. Without it, WhatsApp Web drops lists and ignores native flow buttons:
 
 - native flow, carousel and `replyButtons`: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="mixed"/></interactive></biz>`
-- only `single_select` buttons, or one `quick_reply` and one `single_select`: the same node with `name="menu_options"`
+- only `single_select` buttons: the same node with `name="menu_options"`
 - only `send_location`: the same node with `name="location_request_message"`
 - only `address_message`, `call_permission_request`, `request_contact_info`, `catalog_message`, `cta_catalog` or `mpm`: the same node with the name of the button
 - list: `<biz><list type="product_list" v="2"/></biz>`, for single-select lists too. The server does not deliver a list sent with `type="single_select"` (and returns error 405 from Business accounts).

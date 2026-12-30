@@ -6,7 +6,7 @@ import type { MessageContentGenerationOptions, StickerPackOptions, WAMediaUpload
 import { isJidNewsletter } from '../WABinary'
 import { sha256 } from './crypto'
 import { unixTimestampSeconds } from './generics'
-import { getImageProcessingLibrary } from './media-image'
+import { getImageProcessingLibrary, turnUpright } from './media-image'
 import { encryptedStream, getStream, isAnimatedWebp } from './messages-media'
 
 /** WA Web: WAWebStickerPackLimits.MAX_STICKERS_PER_PACK */
@@ -27,7 +27,7 @@ const PREVIEW_GAP = 50
 const PREVIEW_GRID_COUNT = 4
 
 // Not in WA Web's bundle: the size of the tray icon comes from what WhatsApp for Android
-// was reported to accept in WhiskeySockets/Baileys#1561.
+// was reported to accept.
 const TRAY_ICON_SIZE = 252
 /** stickers converted from other formats get WhatsApp's usual sticker size */
 const STICKER_SIZE = 512
@@ -35,7 +35,7 @@ const STICKER_SIZE = 512
 const PACK_ID_REGEX = /^[A-Za-z0-9._-]{1,128}$/
 const TRANSPARENT = { r: 0, g: 0, b: 0, alpha: 0 }
 
-const isWebp = (buffer: Buffer) =>
+export const isWebp = (buffer: Buffer) =>
 	buffer.length >= 12 && buffer.toString('latin1', 0, 4) === 'RIFF' && buffer.toString('latin1', 8, 12) === 'WEBP'
 
 const isPng = (buffer: Buffer) =>
@@ -193,7 +193,7 @@ const toStickerWebp = async (data: Buffer, index: number, lib: ImageLibrary | un
 	}
 
 	try {
-		return await sharp(data, { animated: true })
+		return await turnUpright(sharp(data, { animated: true }))
 			.resize(STICKER_SIZE, STICKER_SIZE, { fit: 'contain', background: TRANSPARENT })
 			.webp()
 			.toBuffer()
@@ -205,7 +205,7 @@ const toStickerWebp = async (data: Buffer, index: number, lib: ImageLibrary | un
 const toTrayIcon = async (cover: Buffer, lib: ImageLibrary | undefined) => {
 	const sharp = getSharp(lib)
 	if (sharp) {
-		return sharp(cover)
+		return turnUpright(sharp(cover))
 			.resize(TRAY_ICON_SIZE, TRAY_ICON_SIZE, { fit: 'contain', background: TRANSPARENT })
 			.png()
 			.toBuffer()
@@ -331,7 +331,7 @@ export const prepareStickerPackMessage = async (
 		}
 
 		// WA Web only needs each name to match a ZIP entry; this form is what WhatsApp for Android
-		// was reported to accept in WhiskeySockets/Baileys#1561
+		// was reported to accept
 		const fileName = `${sha256(webp).toString('base64').replace(/\//g, '-')}.webp`
 		const duplicateOf = fileNames.get(fileName)
 		if (duplicateOf !== undefined) {

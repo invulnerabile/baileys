@@ -124,12 +124,9 @@ const button = { name: 'review_and_pay', buttonParamsJson: JSON.stringify(params
 const sameButton = { name: 'review_and_pay', params }
 ```
 
-O botão tipado `single_select` abre uma lista. O iPhone e o Android o mostram em dois casos:
+O botão tipado `single_select` abre uma lista. O iPhone o mostra só ao lado de outras listas, com ou sem `bottomSheet`.
 
-- todos os botões da mensagem são `single_select`, com ou sem `bottomSheet`;
-- a mensagem tem um `quick_reply` e um `single_select`, um `body`, e nenhum `bottomSheet`, mídia, oferta ou subtítulo. O Baileys a envia como `buttonsMessage`.
-
-Em qualquer outra mistura com quick replies, o Baileys transforma as respostas em linhas de mais uma lista. A resposta traz o mesmo ID. Essa lista recebe o texto da resposta, ou `Menu` quando há mais de uma; defina `repliesTitle` em `nativeFlow` para dar um nome a ela. Uma lista ao lado de um botão de link, de cópia ou de ligação é recusada com um erro, porque o iPhone oculta a mensagem: envie duas. O Android oculta uma lista enviada com `viewOnce`. O WhatsApp Web não mostra nenhuma delas; as [Listas](#listas) aparecem em todos.
+Com quick replies ao lado de uma lista, o Baileys transforma as respostas em linhas de mais uma lista. A resposta traz o mesmo ID. Essa lista recebe o texto da resposta, ou `Menu` quando há mais de uma; defina `repliesTitle` em `nativeFlow` para dar um nome a ela. Uma lista ao lado de um botão de link, de cópia ou de ligação é recusada com um erro, porque o iPhone oculta a mensagem: envie duas. Os celulares ocultam uma lista enviada com `viewOnce`, então o Baileys o deixa de fora. O WhatsApp Web não mostra nenhuma delas; as [Listas](#listas) aparecem em todos.
 
 O botão tipado `send_location` pede a localização. Envie-o como único botão: o iPhone oculta uma mensagem que tenha outro ao lado dele. `requestLocation` é a alternativa sem um botão seu.
 
@@ -150,10 +147,11 @@ await sock.sendMessage(jid, {
 	interactive: {
 		body: 'What do you need?',
 		nativeFlow: {
-			bottomSheet: { buttonText: 'Open the menu', title: 'Commands', outside: 1, dividers: [2] },
+			bottomSheet: { buttonText: 'Open the menu', title: 'Commands', outside: 1 },
 			buttons: [
 				{ type: 'quick_reply', id: '.info', text: 'Info' },
 				{ type: 'quick_reply', id: '.ping', text: 'Ping' },
+				{ type: 'divider' },
 				{ type: 'cta_url', text: 'Source code', url: 'https://github.com/invulnerabile/baileys' }
 			]
 		}
@@ -162,7 +160,7 @@ await sock.sendMessage(jid, {
 ```
 
 - `outside` é quantos botões, a partir do primeiro, também ficam na mensagem. O painel precisa de pelo menos mais 2: sem eles o Android mostra todos os botões e nenhum painel. O padrão é 0. Isso foi lido no código do WhatsApp para Android; como o iPhone o desenha não foi verificado.
-- `dividers` são os índices, a partir de 0, dos botões que começam um novo grupo.
+- `{ type: 'divider' }` entre dois botões começa um novo grupo. `dividers` em `bottomSheet` faz o mesmo com os índices, a partir de 0, dos botões que começam um.
 
 Uma mensagem pode ter até 20 botões, em um painel ou não. O iPhone oculta uma com mais, então o Baileys a recusa. O Baileys também recusa uma chave desconhecida, e um botão ou uma linha sem texto ou ID.
 
@@ -249,7 +247,7 @@ Os toques nesses botões chegam como `templateButtonReplyMessage`, como qualquer
 O Baileys ainda envia estes tipos, mas alguns ou todos os aplicativos não os mostram quando vêm de um dispositivo conectado:
 
 - **`template` (`templateMessage`)**: o WhatsApp só mostra templates que o servidor marca com um nó `<hsm>`, adicionado para remetentes da API oficial do WhatsApp Business. Prefira `interactive` ou `replyButtons`.
-- **Botões `single_select`**: o WhatsApp Web pede para abrir o celular, e o iPhone só os mostra ao lado de outras listas ou de um `quick_reply`. `list` aparece em todos.
+- **Botões `single_select`**: o WhatsApp Web pede para abrir o celular, e o iPhone só os mostra ao lado de outras listas. `list` aparece em todos.
 - **Botões `send_location`**: o WhatsApp Web pede para abrir o celular. O iPhone mostra um só quando é o único botão.
 - **Botões `cta_reminder`**: o iPhone nunca os mostra, e o Android os mostra sem texto. Envie um evento com `reminderOffsetSec`.
 
@@ -350,8 +348,7 @@ O WhatsApp Desktop para Windows roda o WhatsApp Web e tem o mesmo comportamento.
 | Flows `cta_catalog`, `catalog_message`, pedido, pagamento, reserva, cadastro, formulário e `galaxy_message` | Aparece quando os parâmetros batem e o flow está ativado | Depende dos parâmetros e flags do flow | Depende dos parâmetros e flags do flow | Depende dos parâmetros e flags do flow | Depende dos parâmetros e flags do flow |
 | `template` | Não aparece | Não aparece | Não aparece | Não aparece | Não aparece |
 | Só botões `single_select`, com ou sem `bottomSheet` (testado em grupo) | Pede para abrir o celular | Aparece | Não verificado | Aparece | Não verificado |
-| Um `quick_reply` e um `single_select` (testado em grupo) | Não aparece | Aparece | Não verificado | Aparece | Não verificado |
-| Outras misturas de `single_select` e `quick_reply` | Enviada só com listas | Enviada só com listas | Enviada só com listas | Enviada só com listas | Enviada só com listas |
+| Misturas de `single_select` e `quick_reply` | Enviada só com listas | Enviada só com listas | Enviada só com listas | Enviada só com listas | Enviada só com listas |
 | `single_select` com qualquer outro botão | Rejeitado (400) | Rejeitado (400) | Rejeitado (400) | Rejeitado (400) | Rejeitado (400) |
 | `send_location`, sozinho | Pede para abrir o celular | Não verificado | Não verificado | Aparece | Não verificado |
 | `buttonsMessage` cru | Recusado (400) | Recusado (400) | Recusado (400) | Recusado (400) | Recusado (400) |
@@ -362,7 +359,7 @@ O WhatsApp Desktop para Windows roda o WhatsApp Web e tem o mesmo comportamento.
 `sendMessage` e `relayMessage` adicionam o nó `<biz>` que o WhatsApp espera junto dessas mensagens e decidem qual é num lugar só, `getBizNodeForMessage`. Sem ele, o WhatsApp Web descarta listas e ignora botões de native flow:
 
 - native flow, carrossel e `replyButtons`: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="mixed"/></interactive></biz>`
-- só botões `single_select`, ou um `quick_reply` e um `single_select`: o mesmo nó com `name="menu_options"`
+- só botões `single_select`: o mesmo nó com `name="menu_options"`
 - só `send_location`: o mesmo nó com `name="location_request_message"`
 - só `address_message`, `call_permission_request`, `request_contact_info`, `catalog_message`, `cta_catalog` ou `mpm`: o mesmo nó com o nome do botão
 - lista: `<biz><list type="product_list" v="2"/></biz>`, também para listas de seleção única. O servidor não entrega uma lista enviada com `type="single_select"` (e devolve erro 405 em contas Business).

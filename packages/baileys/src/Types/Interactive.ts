@@ -1,5 +1,6 @@
 import type { proto } from 'protococktail'
 import type { WALocationMessage, WAMediaUpload } from './Message'
+import type { PaymentButton } from './Payment'
 
 /**
  * Header of an interactive message or carousel card.
@@ -60,12 +61,13 @@ export type NativeFlowButtonIcon = 'default' | 'document' | 'promotion' | 'revie
  * A native flow button.
  *
  * The typed variants build `buttonParamsJson` for you. Use `{ name, buttonParamsJson }` (or
- * `{ name, params }`) for any other flow, for example `review_and_pay` or `galaxy_message`.
+ * `{ name, params }`) for any other flow, for example `galaxy_message`.
  *
  * WhatsApp Web shows either quick replies only (up to 10) or call-to-action buttons only (up to 3).
  * Mixing the two in one message makes WhatsApp Web refuse it.
  */
 export type NativeFlowButton =
+	| PaymentButton
 	| {
 			type: 'quick_reply'
 			/** The ID you get back when someone taps the button. */
@@ -85,6 +87,8 @@ export type NativeFlowButton =
 			merchantUrl?: string
 			/** The icon, on Android only. */
 			icon?: NativeFlowButtonIcon
+			/** Asks WhatsApp to open the page inside the app instead of the browser. */
+			webview?: boolean
 	  }
 	| {
 			type: 'cta_call'
@@ -105,9 +109,9 @@ export type NativeFlowButton =
 			icon?: NativeFlowButtonIcon
 	  }
 	/**
-	 * Opens a list. iPhone shows it next to other lists, or next to one `quick_reply` in a message with no
-	 * sheet or media. With more replies, or with a sheet or media, the replies become the rows of one more
-	 * list. A list next to any other button is refused with an error, because iPhone hides the message.
+	 * Opens a list. iPhone shows it only next to other lists, so quick replies next to it become the rows of
+	 * one more list, and `viewOnce` is left out of the message. A list next to any other button is refused
+	 * with an error, because iPhone hides the message.
 	 * Not shown on WhatsApp Web: `list` is shown by every client.
 	 */
 	| {
@@ -160,6 +164,9 @@ export type NativeFlowButton =
 			params?: Record<string, unknown>
 	  }
 
+/** Starts a new group of buttons in a sheet: the buttons after it stand apart from the ones before. */
+export type NativeFlowDivider = { type: 'divider' }
+
 /**
  * Puts the buttons in a sheet that opens from one button of the message, as a list.
  * Quick replies and links can be mixed freely in it. A list (`single_select`) can't be next to a link.
@@ -174,7 +181,7 @@ export type NativeFlowBottomSheet = {
 	 * The sheet needs at least 2 more: without them Android shows every button and no sheet. Defaults to 0.
 	 */
 	outside?: number
-	/** The indices, from 0, of the buttons that start a new group. */
+	/** The indices, from 0, of the buttons that start a new group. `{ type: 'divider' }` between two buttons does the same. */
 	dividers?: number[]
 	/**
 	 * WhatsApp's own limit, which counts the button that opens the sheet too: 2 leaves one button outside.
@@ -206,8 +213,10 @@ export type NativeFlowOptions = {
 	/**
 	 * The buttons, up to 20: iPhone hides a message with more. WhatsApp Web shows up to 10 quick replies, or
 	 * up to 3 other buttons.
+	 *
+	 * In a `bottomSheet`, `{ type: 'divider' }` starts a new group. It is not counted as a button.
 	 */
-	buttons: NativeFlowButton[]
+	buttons: (NativeFlowButton | NativeFlowDivider)[]
 	/** Shows the buttons in a sheet, as a list. */
 	bottomSheet?: NativeFlowBottomSheet
 	/**
@@ -244,6 +253,27 @@ export type NativeFlowOptions = {
 	 * - `'interactive'`: sends the unwrapped `interactiveMessage` untouched to every device.
 	 */
 	copyButtonFormat?: 'auto' | 'offer' | 'wrapped' | 'interactive'
+	/**
+	 * How the stanza names the flow of the buttons. The name always comes from the first button,
+	 * so put the button that decides the kind of message first.
+	 *
+	 * By default, a message goes out as `'interactive'` if its first button is `payment_info` (which `pix_key`
+	 * becomes), `review_and_pay`, `payment_reminder`, `payment_status` or `payment_method`, because Android drops
+	 * these under the name `mixed`. Every other message goes out as `'compat'`.
+	 *
+	 * - `'compat'`: the name is always `mixed`.
+	 * - `'merchant'`: the name is an attribute, `<biz native_flow_name="order_details">` for `review_and_pay`.
+	 *   WhatsApp Web sends orders, order status, payment status and payment methods of a business this way.
+	 * - `'interactive'`: the name is in a nested node. WhatsApp Web sends Pix codes, Pix keys and
+	 *   payment requests this way.
+	 *
+	 * With `'merchant'` and `'interactive'`, Baileys does not adapt copy buttons to each device, as `copyButtonFormat`
+	 * `'auto'` does. The formats `'offer'` and `'wrapped'` still apply. `sendMessage` throws if the first button has no
+	 * known flow, if it is a copy button that `'offer'` turns into a card, or if the buttons can't be in one message.
+	 * The server can refuse a named flow that the account may not use. A retry that takes the message from `getMessage`
+	 * uses the default, because the message does not hold this choice.
+	 */
+	bizMode?: 'compat' | 'merchant' | 'interactive'
 }
 
 /** A card of a carousel. The header must carry an image or a video. */
@@ -268,8 +298,95 @@ export type InteractiveCarouselOptions = {
 	messageVersion?: number
 }
 
+/** One answer people can pick in a form. */
+export type FormChoice = {
+	/** The ID you get back when someone picks it. */
+	id: string
+	/** The text of the answer. */
+	title: string
+}
+
+/** A question with answers to pick from. */
+export type FormChoiceStep = {
+	/** A question with answers to pick from. */
+	type: 'choice'
+	/** The name of the question in the answers you get back. */
+	id: string
+	/** The question. */
+	label: string
+	/** The answers to pick from, 1 to 100. */
+	options: FormChoice[]
+	/** Lets people pick more than one answer. */
+	multiple?: boolean
+	/** Lets people write an answer of their own. You get their text back instead of an option ID. */
+	allowCustomAnswer?: boolean
+	/** The option IDs that are picked at the start. */
+	default?: string | string[]
+	/** The text of the button that leaves this step. */
+	button?: string
+}
+
+/** A follow-up question that shows up when someone picks a pill. */
+export type FormFollowUp = Omit<FormChoiceStep, 'type' | 'label' | 'button'> & {
+	/** The question. */
+	label?: string
+}
+
+/** An answer shown as a pill. */
+export type FormPill = FormChoice & {
+	/** Up to 3 questions that show up below once someone picks this pill. Not possible with `multiple`. */
+	followUps?: FormFollowUp[]
+}
+
+/** A question with its answers in a row of pills, which can open follow-up questions. */
+export type FormPillStep = Omit<FormChoiceStep, 'type' | 'options'> & {
+	/** A question with its answers in a row of pills. */
+	type: 'pills'
+	/** The pills, 1 to 14. */
+	options: FormPill[]
+}
+
+/** A text field of a form. */
+export type FormTextField = {
+	/** The name of the field in the answers you get back. */
+	id: string
+	/** The text that says what to write. */
+	label: string
+	/** People can't go on without filling it in. */
+	required?: boolean
+	/** The text it holds at the start, up to 128 characters. */
+	default?: string
+}
+
+/** A step with text fields to fill in. */
+export type FormTextStep = {
+	/** A step with text fields. */
+	type: 'text'
+	/** The heading above the fields. */
+	label: string
+	/** The fields, 1 to 5. */
+	fields: FormTextField[]
+	/** The text of the button that leaves this step. */
+	button?: string
+}
+
+/** A form that opens in the chat. The whole form is in the message, so it needs no setup at Meta. */
+export type FormOptions = {
+	/** The text on the button that opens the form. */
+	button: string
+	/** The steps, 1 to 3. People see one at a time. */
+	steps: (FormChoiceStep | FormPillStep | FormTextStep)[]
+}
+
 /**
- * An `interactiveMessage`. Set exactly one of `nativeFlow` or `carousel`.
+ * The answers of a form, by the ID of the question or field. Something left empty is missing.
+ * A question with `multiple` gives a list, but some clients send a single text if someone only wrote
+ * an answer of their own. `[answers.topics ?? []].flat()` reads both.
+ */
+export type FormAnswers = Record<string, string | string[]>
+
+/**
+ * An `interactiveMessage`. Set exactly one of `nativeFlow`, `form` or `carousel`.
  *
  * @example
  * ```ts
@@ -296,6 +413,8 @@ export type InteractiveMessageOptions = {
 	header?: InteractiveHeader
 	/** Buttons under the message. */
 	nativeFlow?: NativeFlowOptions
+	/** A form people fill in in the chat. */
+	form?: FormOptions
 	/** Cards people can swipe through. */
 	carousel?: InteractiveCarouselOptions
 }
@@ -466,6 +585,8 @@ export type InteractiveResponse = InteractiveResponseBase &
 				paramsJson?: string
 				/** `paramsJson` parsed, or `undefined` when it is missing or not valid JSON. */
 				params?: unknown
+				/** The answers, if this is the reply to a form. */
+				answers?: FormAnswers
 				/** `params.id` when it is a string, as sent for `single_select` rows. */
 				id?: string
 				/** The text of the reply. */

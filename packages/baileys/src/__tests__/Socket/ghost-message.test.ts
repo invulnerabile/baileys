@@ -38,6 +38,8 @@ const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { initAuthCreds } = await import('../../Utils/auth-utils')
 const { makeLibSignalRepository } = await import('../../Signal/libsignal')
 const { decodeBinaryNode } = await import('../../WABinary')
+const { proto } = await import('protococktail')
+const { unpadRandomMax16 } = await import('../../Utils/generics')
 
 const GROUP = '120363000000001@g.us'
 const ME = { id: '100000000001:1@s.whatsapp.net', lid: '100000000002:1@lid', name: 'Authored' }
@@ -81,6 +83,8 @@ async function ghostFixture(rows = new Map<string, unknown>(), { keepsMembers = 
 	}
 
 	const deleteSenderKey = jest.fn<(opts: { group: string; meId: string }) => Promise<void>>()
+	/** what each device was sent, before encryption */
+	const plaintexts = new Map<string, Uint8Array>()
 	const sock = makeWASocket({
 		...DEFAULT_CONNECTION_CONFIG,
 		auth,
@@ -94,7 +98,11 @@ async function ghostFixture(rows = new Map<string, unknown>(), { keepsMembers = 
 			deleteSenderKey.mockImplementation(realDelete)
 			repo.deleteSenderKey = deleteSenderKey
 			repo.validateSession = async () => ({ exists: true })
-			repo.encryptMessage = async () => ({ type: 'msg', ciphertext: Buffer.from('authored distribution') })
+			repo.encryptMessage = async ({ jid, data }) => {
+				plaintexts.set(jid, data)
+				return { type: 'msg', ciphertext: Buffer.from('authored distribution') }
+			}
+
 			repo.encryptGroupMessage = async () => ({
 				ciphertext: Buffer.from('authored group'),
 				senderKeyDistributionMessage: Buffer.from('authored sender key')
@@ -202,6 +210,7 @@ async function ghostFixture(rows = new Map<string, unknown>(), { keepsMembers = 
 	return {
 		rows,
 		sock,
+		plaintexts,
 		cache,
 		deleteSenderKey,
 		stanzaOf,
@@ -213,6 +222,9 @@ async function ghostFixture(rows = new Map<string, unknown>(), { keepsMembers = 
 		end
 	}
 }
+
+const textOf = (bytes: Uint8Array | undefined) =>
+	proto.Message.decode(unpadRandomMax16(bytes!)).extendedTextMessage?.text
 
 describe('ghost messages', () => {
 	it('sends the message pairwise to the chosen members only, matched by PN', async () => {
@@ -382,6 +394,49 @@ describe('ghost messages', () => {
 			expect(record.allow).toEqual(expect.arrayContaining(['300000000003', '390000000003']))
 			expect(record.allow).not.toContain('400000000004')
 		} finally {
+			await end()
+		}
+	})
+
+	it('reveals by key to the targets only, each with their own version, and to nobody with an empty list', async () => {
+		const { sock, plaintexts, answerServer, end } = await ghostFixture()
+		try {
+			const sent = await sock.sendMessage(
+				GROUP,
+				{ text: 'surprise', ghost: ALICE.id, perMember: { admin: 'boss' } },
+				{ useCachedGroupMetadata: true }
+			)
+			const stop = answerServer()
+			try {
+				expect(await sock.revealGhostMessage(GROUP, sent!.key, [])).toEqual({ delivered: 0, failed: 0 })
+				expect(await sock.revealGhostMessage(GROUP, sent!.key, 'admin')).toEqual({ delivered: 1, failed: 0 })
+				expect(textOf(plaintexts.get(deviceOf(BOB)))).toBe('boss')
+				expect(plaintexts.has(deviceOf(CAROL))).toBe(false)
+				expect(await sock.revealGhostMessage(GROUP, sent!.key)).toEqual({ delivered: 1, failed: 0 })
+				expect(textOf(plaintexts.get(deviceOf(CAROL)))).toBe('surprise')
+			} finally {
+				stop()
+			}
+		} finally {
+			await end()
+		}
+	})
+
+	it('reveals by itself after the time given in ghost', async () => {
+		const { rows, sock, answerServer, end } = await ghostFixture()
+		const stop = answerServer()
+		try {
+			const sent = await sock.sendMessage(
+				GROUP,
+				{ text: 'surprise', ghost: { to: 'admin', revealAfterMs: 20 } },
+				{ useCachedGroupMetadata: true }
+			)
+			const allow = () => (rows.get(`ghost-message/${GROUP}/${sent!.key.id}`) as { allow: string[] }).allow
+			expect(allow()).not.toContain('400000000004')
+			await new Promise(resolve => setTimeout(resolve, 300))
+			expect(allow()).toEqual(expect.arrayContaining(['200000000002', '400000000004']))
+		} finally {
+			stop()
 			await end()
 		}
 	})

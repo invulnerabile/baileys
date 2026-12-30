@@ -5,7 +5,7 @@ import { type AccessUnit, AnnexBSplitter, joinNalUnits, NalUnitType, nalType } f
 
 /** RTP clock of video timestamps. */
 export const VIDEO_CLOCK_RATE = 90_000
-/** What the engine sends: H.264 Constrained Baseline, level 3.1. */
+/** What the engine sends: H.264 Constrained Baseline, level 3.1 (4.0 above 720p). */
 export const VIDEO_CODEC = 'avc1.42E01F'
 
 const PROFILE_BASELINE = 66
@@ -43,6 +43,12 @@ export interface CreateVideoResourceOptions<T> {
 	inputType?: VideoStreamType
 	/** Target bitrate in bits per second. Defaults to 1 Mbit/s. */
 	bitrate?: number
+	/**
+	 * Bitrate to start from, at most `bitrate`. It rises by half at each periodic IDR until it reaches
+	 * `bitrate`, and falls, never below this, while receivers report lost video (`reportLoss()`).
+	 * Defaults to `bitrate`, which keeps the rate fixed.
+	 */
+	minBitrate?: number
 	/** Frames between periodic IDRs. Defaults to 4 seconds' worth. */
 	keyframeInterval?: number
 	/**
@@ -163,15 +169,23 @@ const MAX_QUEUED_UNITS = 4
  */
 const MAX_IN_FLIGHT = 2
 
+/** Loss below this is what a phone on Wi-Fi reports anyway; answering it would only blur the picture. */
+const LOSS_THRESHOLD = 0.08
+const RATE_FALL = 0.8
+const RATE_RISE = 1.5
+
+/** Above H.264 level 3.1 (720p) encoding takes a second thread, which holds one more frame. */
+const isFullHd = (width: number, height: number) => width * height > 1280 * 720
+
 /**
  * Video that a VideoPlayer can play: H.264 Constrained Baseline access units pulled one per frame.
  *
  * `Arbitrary` input is decoded by one FFmpeg process to raw frames of the resource's size and rate,
  * and those are encoded by a second FFmpeg (libx264). `requestKeyframe()` ends that encoder and
- * starts a fresh one at the next frame, whose first picture is an IDR with SPS and PPS. The old
+ * moves to a third, already running, at the next frame, whose first picture is an IDR with SPS and PPS. The old
  * encoder finishes the frames it holds (`-tune zerolatency`, at most 2 in flight), so no frame is
- * lost, and with at most 4 units queued the IDR is out within 6 frames of the request, or a second
- * after the one before it: requests that come sooner share one.
+ * lost, and with at most 4 units queued the IDR is out within 6 frames of the request. Requests that
+ * keep coming share one IDR a second.
  */
 export class VideoResource<T = unknown> {
 	readonly metadata: T
@@ -186,14 +200,27 @@ export class VideoResource<T = unknown> {
 	private readonly sources: AccessUnitSource[] = []
 	private readonly input: Readable
 	private readonly frameBytes: number
-	private readonly encoderArgs: string[] | undefined
+	private readonly encoderArgs: ((bitrate: number) => string[]) | undefined
+	private readonly maxBitrate: number
+	private readonly minBitrate: number
+	/** What the next encoder runs at, and what the current one does. */
+	private rate: number
+	private encoding = 0
+	/** An encoder already running for the next change: starting one takes the time of several frames. */
+	private spare: { source: AccessUnitSource; rate: number } | undefined
 	private readonly gop: number
-	private pendingRaw: Buffer = Buffer.alloc(0)
+	private pendingRaw: Buffer[] = []
+	private pendingBytes = 0
+	private readonly maxInFlight: number
 	private inputEnded = false
 	private keyframeWanted = false
 	/** Raw frames given to the encoders so far, and which of them came out last as an IDR. */
 	private fed = 0
 	private lastIdr = 0
+	/** When a request last forced an IDR, on the same count. */
+	private lastForced = -Infinity
+	/** When the rate last fell, on the same count. */
+	private lastLoss = -Infinity
 	private frames = 0
 	private destroyed = false
 
@@ -205,8 +232,10 @@ export class VideoResource<T = unknown> {
 			height: number
 			fps: number
 			metadata: T
-			encoderArgs?: string[]
+			encoderArgs?: (bitrate: number) => string[]
 			gop?: number
+			bitrate?: number
+			minBitrate?: number
 		}
 	) {
 		this.metadata = options.metadata
@@ -214,8 +243,12 @@ export class VideoResource<T = unknown> {
 		this.height = options.height
 		this.fps = options.fps
 		this.frameBytes = (options.width * options.height * 3) / 2
+		this.maxInFlight = isFullHd(options.width, options.height) ? MAX_IN_FLIGHT + 1 : MAX_IN_FLIGHT
 		this.encoderArgs = options.encoderArgs
 		this.gop = options.gop ?? 1
+		this.maxBitrate = options.bitrate ?? 0
+		this.minBitrate = Math.min(options.minBitrate ?? this.maxBitrate, this.maxBitrate)
+		this.rate = this.minBitrate
 		this.input = input
 
 		input.once('error', error => this.fail(error))
@@ -236,7 +269,7 @@ export class VideoResource<T = unknown> {
 			this.inputEnded = true
 			this.flow()
 		})
-		this.spawnEncoder()
+		this.nextEncoder()
 	}
 
 	/** True once every frame was read. */
@@ -261,6 +294,21 @@ export class VideoResource<T = unknown> {
 		if (this.lastIdr >= this.frames) return true
 		this.keyframeWanted = true
 		return true
+	}
+
+	/**
+	 * A receiver lost this share (0 to 1) of the video since its last report. Loss lowers the bitrate,
+	 * down to `minBitrate`; it rises again after a keyframe interval without any.
+	 */
+	reportLoss(fraction: number): void {
+		if (!this.encoderArgs || this.destroyed || fraction < LOSS_THRESHOLD) return
+		// Reports come every second or so from each receiver, and describe the same moment.
+		const next = Math.max(this.minBitrate, Math.round(this.rate * RATE_FALL))
+		if (this.fed - this.lastLoss < 2 * this.fps) return
+		this.lastLoss = this.fed
+		if (next === this.rate) return
+		this.rate = next
+		this.prepareSpare(next)
 	}
 
 	/** @internal The next access unit, or undefined when none is buffered yet. */
@@ -294,6 +342,7 @@ export class VideoResource<T = unknown> {
 		this.destroyed = true
 		this.input.destroy()
 		for (const source of this.sources) source.kill()
+		this.spare?.source.kill()
 	}
 
 	private readonly fail = (error: Error): void => {
@@ -301,16 +350,43 @@ export class VideoResource<T = unknown> {
 		this.destroy()
 	}
 
-	private spawnEncoder(): AccessUnitSource {
-		const encoder = spawn(ffmpegPath(), this.encoderArgs!, { stdio: ['pipe', 'pipe', 'inherit'] })
-		const source = new AccessUnitSource(encoder.stdout, encoder, this.flow, this.fail)
+	private spawnEncoder(rate: number): AccessUnitSource {
+		const encoder = spawn(ffmpegPath(), this.encoderArgs!(rate), { stdio: ['pipe', 'pipe', 'inherit'] })
+		return new AccessUnitSource(encoder.stdout, encoder, this.flow, this.fail)
+	}
+
+	/** Moves to a fresh encoder at the current rate, the spare one when it runs at it. */
+	private nextEncoder(): AccessUnitSource {
+		const { spare } = this
+		this.spare = undefined
+		const source = spare?.rate === this.rate ? spare.source : this.spawnEncoder(this.rate)
+		if (spare && spare.source !== source) spare.source.kill()
 		this.sources.push(source)
+		this.encoding = this.rate
+		this.prepareSpare(this.rate)
 		return source
 	}
 
+	/** Starts the next encoder at the rate it will most likely need. */
+	private prepareSpare(rate: number): void {
+		if (this.spare?.rate === rate) return
+		this.spare?.source.kill()
+		this.spare = { source: this.spawnEncoder(rate), rate }
+	}
+
 	private raw(chunk: Buffer): void {
-		this.pendingRaw = this.pendingRaw.length ? Buffer.concat([this.pendingRaw, chunk]) : chunk
-		this.flow()
+		this.pendingRaw.push(chunk)
+		this.pendingBytes += chunk.length
+		if (this.pendingBytes >= this.frameBytes) this.flow()
+	}
+
+	/** Joined once a frame, not once a chunk: a 1080p frame is 3 MB in chunks of 64 KB. */
+	private takeRawFrame(): Buffer {
+		const joined = this.pendingRaw.length === 1 ? this.pendingRaw[0]! : Buffer.concat(this.pendingRaw)
+		const rest = joined.subarray(this.frameBytes)
+		this.pendingRaw = rest.length ? [rest] : []
+		this.pendingBytes = rest.length
+		return joined.subarray(0, this.frameBytes)
 	}
 
 	/** Units queued for reading, across encoders. */
@@ -332,16 +408,28 @@ export class VideoResource<T = unknown> {
 			return
 		}
 
-		while (this.pendingRaw.length >= this.frameBytes) {
+		while (this.pendingBytes >= this.frameBytes) {
 			let encoder = this.sources.at(-1)!
-			if (encoder.written - encoder.produced >= MAX_IN_FLIGHT || this.queued >= MAX_QUEUED_UNITS) break
-			const frame = this.pendingRaw.subarray(0, this.frameBytes)
-			this.pendingRaw = this.pendingRaw.subarray(this.frameBytes)
-			// Every receiver of a group call asks for its own, and each forced IDR costs a new encoder
-			// and the bits of several frames: one a second serves them all.
-			if (this.keyframeWanted && this.fed - this.lastIdr >= this.fps && encoder.written % this.gop) {
+			if (encoder.written - encoder.produced >= this.maxInFlight || this.queued >= MAX_QUEUED_UNITS) break
+			const frame = this.takeRawFrame()
+			// Every receiver of a group call asks for its own, and each forced IDR costs the bits of
+			// several frames: one a second serves them all. The first request in a while is a picture
+			// somebody is missing, at the start of a call above all, so it waits a quarter as long.
+			const isFirst = this.fed - this.lastForced >= this.gop
+			const wait = isFirst ? Math.ceil(this.fps / 4) : this.fps
+			const forced = this.keyframeWanted && this.fed - this.lastIdr >= wait && encoder.written % this.gop
+			// An IDR is due at the end of a GOP anyway, so changing the rate there adds none.
+			const due = encoder.written && encoder.written % this.gop === 0
+			const risen = Math.min(this.maxBitrate, Math.round(this.rate * RATE_RISE))
+			if (this.fed - this.lastLoss >= this.gop) {
+				if (due) this.rate = risen
+				else if (encoder.written % this.gop === this.gop - Math.round(this.fps)) this.prepareSpare(risen)
+			}
+
+			if (forced || (due && this.rate !== this.encoding)) {
+				if (forced) this.lastForced = this.fed
 				encoder.end()
-				encoder = this.spawnEncoder()
+				encoder = this.nextEncoder()
 			}
 
 			if (encoder.written % this.gop === 0) {
@@ -353,13 +441,17 @@ export class VideoResource<T = unknown> {
 			encoder.write(frame)
 		}
 
-		if (this.pendingRaw.length >= this.frameBytes) this.input.pause()
-		else if (this.inputEnded) this.sources.at(-1)!.end()
-		else if (this.input.isPaused()) this.input.resume()
+		if (this.pendingBytes >= this.frameBytes) this.input.pause()
+		else if (this.inputEnded) {
+			this.sources.at(-1)!.end()
+			this.spare?.source.kill()
+			this.spare = undefined
+		} else if (this.input.isPaused()) this.input.resume()
 	}
 }
 
 function encoderArgs(width: number, height: number, fps: number, bitrate: number, gop: number): string[] {
+	const fullHd = isFullHd(width, height)
 	return [
 		'-hide_banner',
 		'-loglevel',
@@ -380,9 +472,11 @@ function encoderArgs(width: number, height: number, fps: number, bitrate: number
 		'-profile:v',
 		'baseline',
 		'-level:v',
-		'3.1',
+		fullHd ? '4.0' : '3.1',
+		// As sharp as `fast` at these rates, and 720p at 20 fps takes under half the time of a frame.
+		// Above 720p one core cannot keep up, so it is lighter and gets a second thread.
 		'-preset',
-		'fast',
+		fullHd ? 'superfast' : 'veryfast',
 		'-tune',
 		'zerolatency',
 		'-pix_fmt',
@@ -404,7 +498,7 @@ function encoderArgs(width: number, height: number, fps: number, bitrate: number
 		// SPS and PPS before every IDR, and an AUD in front of each picture.
 		'-x264-params',
 		// One slice a picture: `zerolatency` cuts it into one per thread, which costs quality and packets.
-		'repeat-headers=1:sliced-threads=0:threads=1',
+		`repeat-headers=1:sliced-threads=0:threads=${fullHd ? 2 : 1}`,
 		'-bsf:v',
 		'h264_metadata=aud=insert',
 		'-fps_mode',
@@ -490,14 +584,15 @@ export function createVideoResource<T = undefined>(
 	}
 
 	const gop = options.keyframeInterval ?? Math.max(1, Math.round(fps * 4))
-	const args = encoderArgs(width, height, fps, options.bitrate ?? 1_000_000, gop)
+	const bitrate = options.bitrate ?? 1_000_000
+	const args = (rate: number) => encoderArgs(width, height, fps, rate, gop)
 	const raw =
 		type === VideoStreamType.Raw
 			? typeof input === 'string'
 				? createReadStream(input)
 				: input
 			: decodeToRaw(input, width, height, fps, options.inputArgs ?? [])
-	return new VideoResource(raw, { ...common, encoderArgs: args, gop })
+	return new VideoResource(raw, { ...common, encoderArgs: args, gop, bitrate, minBitrate: options.minBitrate })
 }
 
 export interface VideoFileWriterOptions {

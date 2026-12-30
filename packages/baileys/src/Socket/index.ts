@@ -1,6 +1,7 @@
 import { DEFAULT_CONNECTION_CONFIG } from '../Defaults'
 import type { UserFacingSocketConfig, WASocket } from '../Types'
 import { makeCommunitiesSocket } from './communities'
+import { acceptCusJids } from './cus-jids'
 
 /**
  * Creates a socket and connects it to WhatsApp.
@@ -23,7 +24,7 @@ const makeWASocket = (config: UserFacingSocketConfig): WASocket => {
 		...config
 	}
 
-	const sock = makeCommunitiesSocket(newConfig)
+	const sock = acceptCusJids(makeCommunitiesSocket(newConfig))
 	// the socket layers copy each other with `...sock`, which turns getters into the
 	// value they had when the socket was created; define the live ones on the final object
 	const { creds } = sock.authState

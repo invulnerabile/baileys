@@ -4,7 +4,7 @@ import { type CallStanzaAck, createVoipHost, tapCallStanzas } from './baileys-ho
 import { Call, type CallKind } from './call.js'
 import type { RelayDialer, VoipHost } from './host.js'
 import { createNodeDialer } from './relay/auto.js'
-import { forwardEngineLogs, loadEngine, type VoipEngine, type WasmCall } from './wasm.js'
+import { type AudioMode, forwardEngineLogs, loadEngine, type VoipEngine, type WasmCall } from './wasm.js'
 import type {
 	CallLink,
 	CallLinkPreview,
@@ -131,6 +131,8 @@ export interface CallManagerOptions {
 	 * `npm i node-datachannel`). In a browser pass `createBrowserDatachannelDialer()`.
 	 */
 	dialRelay?: RelayDialer
+	/** How the audio we send is coded; see `CallManager.setAudioMode`. Defaults to `voice`. */
+	audioMode?: AudioMode
 }
 
 /**
@@ -171,6 +173,8 @@ export class CallManager extends EventEmitter {
 	private readonly onCallEvent: (events: { id: string; status: string }[]) => void
 	private queue: Promise<unknown> = Promise.resolve()
 	private readonly ready: Promise<VoipEngine>
+	private applyAudioMode: ((mode: AudioMode) => void) | undefined
+	private audioMode: AudioMode | undefined
 
 	/**
 	 * @internal Use `createCallManager`. `createEngine` replaces the WASM engine in tests.
@@ -181,11 +185,14 @@ export class CallManager extends EventEmitter {
 		createEngine?: (host: VoipHost) => VoipEngine
 	) {
 		super()
-		const host = createVoipHost(sock, options.dialRelay ?? createNodeDialer())
+		this.audioMode = options.audioMode
+		const host = createVoipHost(sock, options.dialRelay ?? createNodeDialer({ onRenew: this.onRelayRenewed }))
 		const engine = createEngine
 			? Promise.resolve().then(() => createEngine(host))
 			: loadEngine().then(wasm => {
 					forwardEngineLogs(wasm, sock.logger)
+					this.applyAudioMode = wasm.setAudioMode
+					if (this.audioMode) wasm.setAudioMode(this.audioMode)
 					return new wasm.VoipEngine(host)
 				})
 		this.ready = engine.then(created => (this.engine = created))
@@ -230,6 +237,15 @@ export class CallManager extends EventEmitter {
 	/** Calls ringing on this device, by call id. */
 	get ringing(): ReadonlyMap<string, IncomingCall> {
 		return this.pending
+	}
+
+	/**
+	 * Changes how the audio we send is coded, from the next frame on. It applies to every call of
+	 * the process, other managers' included. The audio we receive is not affected.
+	 */
+	setAudioMode(mode: AudioMode): void {
+		this.audioMode = mode
+		this.applyAudioMode?.(mode)
 	}
 
 	get(callId: string): Call | undefined {
@@ -334,6 +350,11 @@ export class CallManager extends EventEmitter {
 		await Promise.allSettled([...this.calls.values()].map(call => call.hangup()))
 		this.pending.clear()
 		this.engine?.disconnect()
+	}
+
+	/** The dialer does not know whose channel it renewed; a spare keyframe costs the others nothing. */
+	private readonly onRelayRenewed = (): void => {
+		for (const call of this.calls.values()) call.relayRenewed()
 	}
 
 	/** Emits `error` when someone listens, otherwise logs through the socket's logger. */

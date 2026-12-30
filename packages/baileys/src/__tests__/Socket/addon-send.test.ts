@@ -3,7 +3,7 @@ import { randomBytes } from 'crypto'
 import P from 'pino'
 import { proto } from 'protococktail'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { AnyMessageContent, WABrowserDescription, WAMessage, WAMessageKey } from '../../Types'
+import type { AnyMessageContent, MultiReaction, WABrowserDescription, WAMessage, WAMessageKey } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 /** In-memory socket client: never connects, records every frame the socket sends */
@@ -66,7 +66,7 @@ const secret = randomBytes(32)
 const parentKey: WAMessageKey = { remoteJid: CONTACT, fromMe: false, id: '3EB0A1B2C3D4E5F60718' }
 
 type Options = {
-	content: AnyMessageContent
+	content?: AnyMessageContent
 	to?: string
 	meLid?: string
 	mapped?: boolean
@@ -78,6 +78,10 @@ type Options = {
 	/** pass `null` to let the library make the ID */
 	messageId?: string | null
 	browser?: WABrowserDescription
+	/** answer every message as the server does */
+	acknowledge?: boolean
+	/** the reactions to send with `sendReactions()` instead of `content` */
+	reactions?: MultiReaction[]
 	/** runs while the send waits for the app's `getMessage` */
 	onGetMessage?: () => void
 }
@@ -93,6 +97,8 @@ const send = async ({
 	scheduledTimestamp,
 	messageId = 'MSG_1',
 	browser = DEFAULT_CONNECTION_CONFIG.browser,
+	reactions,
+	acknowledge,
 	onGetMessage
 }: Options) => {
 	const creds = initAuthCreds()
@@ -153,25 +159,52 @@ const send = async ({
 		}
 	})
 	const ws = sock.ws as unknown as FakeSocketClient
+	if (acknowledge) {
+		const sendFrame = ws.send.bind(ws)
+		ws.send = (data, cb) => {
+			void decodeSentFrame(Buffer.from(data as Uint8Array)).then(({ tag, attrs }) => {
+				if (tag !== 'message') return
+				const ack = { tag: 'ack', attrs: { from: attrs.to!, id: attrs.id!, class: 'message' } }
+				setImmediate(() => sock.ws.emit('CB:ack,class:message', ack))
+			})
+			return sendFrame(data, cb)
+		}
+	}
+
 	if (mapped) {
 		await sock.signalRepository.lidMapping.storeLIDPNMappings([{ lid: CONTACT_LID, pn: CONTACT }])
 	}
 
 	try {
-		const sent = (await sock.sendMessage(to, content, {
-			...(messageId ? { messageId } : {}),
-			scheduledTimestamp
-		})) as WAMessage
+		const upload = async () => ({ mediaUrl: 'https://mmg.whatsapp.net/x', directPath: '/x' })
+		const several = reactions && (await sock.sendReactions(to, parentKey, reactions, { upload } as object))
+		const sent = (
+			content
+				? await sock.sendMessage(to, content, {
+						...(messageId ? { messageId } : {}),
+						scheduledTimestamp,
+						upload
+					} as object)
+				: { key: several?.emoji ?? several?.stickers[0] }
+		) as WAMessage
 		if (relayAgain) {
 			ws.sent = []
 			await sock.relayMessage(to, sent.message!, { messageId: 'MSG_1' })
 		}
 
 		const nodes = await Promise.all(ws.sent.map(decodeSentFrame))
-		const stanza = nodes.find(node => node.tag === 'message' && node.attrs.id === (messageId ?? sent.key.id))!
+		const wanted = content && messageId ? messageId : sent.key.id
+		const stanza = nodes.find(node => node.tag === 'message' && node.attrs.id === wanted)!
 		expect(stanza).toBeDefined()
 		const message = proto.Message.decode(unpadRandomMax16(plaintexts.at(-1)!))
-		return { stanza, message, sent }
+		return {
+			stanza,
+			message,
+			sent,
+			several,
+			stanzas: nodes.filter(node => node.tag === 'message'),
+			messages: plaintexts.map(plaintext => proto.Message.decode(unpadRandomMax16(plaintext)))
+		}
 	} finally {
 		await new Promise(resolve => setTimeout(resolve, 50))
 		await sock.end(undefined)
@@ -551,5 +584,111 @@ describe('event edit and cancel', () => {
 				scheduledTimestamp: new Date(Date.now() + 60_000)
 			})
 		).rejects.toThrow('cannot be scheduled')
+	})
+})
+
+describe('several reactions to one message', () => {
+	const sticker = Buffer.from('RIFF....WEBP')
+
+	it('sends the emojis in one reaction and each sticker on its own', async () => {
+		const { messages, stanzas, several } = await send({ reactions: ['👍', '❤️', { sticker }, '👍', { sticker }] })
+		expect(stanzas.map(node => node.attrs.type)).toEqual(['reaction', expect.any(String), expect.any(String)])
+		expect(messages[0]?.reactionMessage).toMatchObject({ text: '👍❤️', key: { id: parentKey.id } })
+		expect(messages).toHaveLength(3)
+		expect(messages.filter(message => message.reactionMessage)).toHaveLength(1)
+		expect(several?.stickers).toHaveLength(2)
+		expect(new Set(stanzas.map(node => node.attrs.id))).toEqual(
+			new Set([several?.emoji?.id, ...several!.stickers.map(key => key.id)])
+		)
+	})
+
+	it('sends nothing when a reaction is wrong', async () => {
+		await expect(send({ reactions: ['👍', {} as never] })).rejects.toThrow()
+	})
+})
+
+describe('poll edit', () => {
+	const poll: proto.IMessage = {
+		messageContextInfo: { messageSecret: secret },
+		pollCreationMessageV3: {
+			name: 'Where?',
+			options: [{ optionName: 'Rome' }, { optionName: 'Milan' }, { optionName: 'Turin' }],
+			selectableOptionsCount: 1
+		}
+	}
+	const key: WAMessageKey = { remoteJid: CONTACT, fromMe: true, id: 'POLL-OWN' }
+
+	it('sends an edit that the others can decrypt', async () => {
+		const { stanza, message } = await send({
+			content: { pollEdit: { key, poll, name: 'Where to?', options: ['Rome', 'Turin'] } }
+		})
+		expect(stanza.attrs).toMatchObject({ type: 'poll', edit: '1' })
+		expect(message.secretEncryptedMessage?.secretEncType).toBe(
+			proto.Message.SecretEncryptedMessage.SecretEncType.POLL_EDIT
+		)
+		const received: WAMessage = { key: { remoteJid: ME_LID, fromMe: false, id: 'EDIT-1' }, message }
+		cleanMessage(received, CONTACT, CONTACT_LID)
+		const result = await decryptMessageAddon(received, {
+			me: { id: CONTACT, lid: CONTACT_LID },
+			getParent: async () => ({ messageSecret: secret })
+		})
+		expect(result).toMatchObject({
+			ok: true,
+			kind: 'pollEdit',
+			message: {
+				protocolMessage: {
+					key: { id: 'POLL-OWN' },
+					editedMessage: {
+						pollCreationMessageV3: { name: 'Where to?', options: [{ optionName: 'Rome' }, { optionName: 'Turin' }] }
+					}
+				}
+			}
+		})
+	})
+
+	it.each<[string, object, string]>([
+		['one option', { options: ['Rome'] }, 'at least 2'],
+		['a new option', { options: ['Rome', 'Milan', 'Bari'] }, 'only leave options out'],
+		['another order', { options: ['Turin', 'Rome'] }, 'only leave options out'],
+		['no change', {}, 'changes nothing'],
+		["someone else's poll", { name: 'X', key: { ...key, fromMe: false } }, '']
+	])('refuses %s', async (_, change, message) => {
+		await expect(send({ content: { pollEdit: { key, poll, ...change } } })).rejects.toThrow(message)
+	})
+})
+
+describe('live photo', () => {
+	const image = Buffer.from('jpeg')
+	const video = Buffer.from('mp4')
+	// given, so nothing has to be read from the files
+	const livePhoto = { image, video, caption: 'Sea', presentationOffsetMs: 700.4 }
+
+	it('sends the picture, then its video tied to it', async () => {
+		const { stanzas, messages, sent } = await send({ content: { livePhoto }, acknowledge: true })
+		const { PairedMediaType } = proto.ContextInfo
+		expect(stanzas).toHaveLength(2)
+		expect(messages[0]?.imageMessage).toMatchObject({
+			caption: 'Sea',
+			contextInfo: { pairedMediaType: PairedMediaType.MOTION_PHOTO_PARENT }
+		})
+		const child = messages[1]?.associatedChildMessage?.message
+		expect(child?.videoMessage?.contextInfo?.pairedMediaType).toBe(PairedMediaType.MOTION_PHOTO_CHILD)
+		expect(Number(child?.videoMessage?.motionPhotoPresentationOffsetMs)).toBe(700)
+		const association = (child?.messageContextInfo ?? messages[1]?.messageContextInfo)?.messageAssociation
+		expect(association).toMatchObject({
+			associationType: proto.MessageAssociation.AssociationType.MOTION_PHOTO,
+			parentMessageKey: { id: sent.key.id }
+		})
+	})
+
+	it.each<[string, object, Partial<Options>]>([
+		['no video', { video: undefined }, {}],
+		['a bad offset', { presentationOffsetMs: -1 }, {}],
+		['a channel', {}, { to: '1@newsletter' }],
+		['a scheduled time', {}, { scheduledTimestamp: new Date(Date.now() + 3_600_000) }]
+	])('refuses %s', async (_, change, options) => {
+		await expect(send({ content: { livePhoto: { ...livePhoto, ...change } } as never, ...options })).rejects.toThrow(
+			/live ?photo/i
+		)
 	})
 })

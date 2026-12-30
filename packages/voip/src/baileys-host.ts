@@ -70,6 +70,12 @@ const isUnkeyedRekey = ({ content }: BinaryNode) =>
 			content.some(({ tag, content }) => tag === 'enc' && content instanceof Uint8Array && UNKEYED.equals(content))
 	)
 
+/** Times a device may ask again for one key. */
+const MAX_REKEY_RETRIES = 3
+
+const childOf = (node: BinaryNode | undefined, tag: string) =>
+	Array.isArray(node?.content) ? node.content.find(child => child.tag === tag) : undefined
+
 export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost {
 	const { authState, signalRepository, ws } = sock
 	const { lidMapping } = signalRepository
@@ -121,6 +127,7 @@ export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost
 		policy: DeviceKeyPolicy = 'skipUnverifiablePrekeys'
 	): Promise<HostCallKeys> => {
 		const requireAll = policy === 'requireAll'
+		if (requireAll) lastEpoch = { devices, plaintext: Uint8Array.from(plaintext) }
 		assertMeId(authState.creds)
 		const ringDevices = [...new Set(devices)]
 		if (!ringDevices.length) throw new Error('No devices to key')
@@ -167,6 +174,53 @@ export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost
 			...(requiresIdentity && account ? { deviceIdentity: encodeSignedDeviceIdentity(account, true) } : {})
 		}
 	}
+
+	/** The last key rotation sent to each device, for one that cannot decrypt it and asks again. */
+	const rekeys = new Map<string, { node: BinaryNode; plaintext: Uint8Array; retries: number }>()
+	let lastEpoch: { devices: string[]; plaintext: Uint8Array } | undefined
+
+	const rememberRekey = (node: BinaryNode) => {
+		const { to } = node.attrs
+		if (!childOf(node, 'enc_rekey') || !to || !lastEpoch?.devices.includes(to)) return
+		rekeys.set(to, { node, plaintext: lastEpoch.plaintext, retries: 0 })
+		if (rekeys.size > MAX_GROUP_CALL_USERS * 4) rekeys.delete(rekeys.keys().next().value!)
+	}
+
+	const resendRekey = async ({ attrs, content }: BinaryNode) => {
+		const device = attrs.participant ?? attrs.from
+		const sent = device ? rekeys.get(device) : undefined
+		const asked = Array.isArray(content) ? content.find(({ tag }) => tag === 'enc_rekey') : undefined
+		const rekey = childOf(sent?.node, 'enc_rekey')
+		if (!device || !sent || !rekey || !asked || asked.attrs['call-id'] !== rekey.attrs['call-id']) return
+		if (++sent.retries > MAX_REKEY_RETRIES) return
+
+		await assertSessions([device], true)
+		const { type, ciphertext } = await signalRepository.encryptMessage({ jid: device, data: sent.plaintext })
+		const { account } = authState.creds
+		if (type === 'pkmsg' && !account) return
+		await sock.sendNode({
+			...sent.node,
+			attrs: { ...sent.node.attrs, id: sock.generateMessageTag() },
+			content: [
+				{
+					...rekey,
+					content: [
+						{ tag: 'encopt', attrs: { keygen: '2' } },
+						{ tag: 'enc', attrs: { v: '2', type, count: asked.attrs.count ?? '1' }, content: ciphertext },
+						...(type === 'pkmsg' && account
+							? [{ tag: 'device-identity', attrs: {}, content: encodeSignedDeviceIdentity(account, true) }]
+							: [])
+					]
+				}
+			]
+		})
+	}
+
+	ws.on('CB:receipt,type:enc_rekey_retry', (node: BinaryNode) => {
+		resendRekey(node).catch(err =>
+			sock.onUnexpectedError(err instanceof Error ? err : new Error(String(err)), 'resending a call key')
+		)
+	})
 
 	return {
 		ownLid: () => authState.creds.me?.lid,
@@ -261,6 +315,7 @@ export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost
 		async sendNode(bytes) {
 			const node = await decodeBinaryNode(Buffer.from(bytes))
 			if (isUnkeyedRekey(node)) return
+			rememberRekey(node)
 			await sock.sendNode(node)
 		},
 

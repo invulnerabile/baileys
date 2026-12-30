@@ -5,7 +5,7 @@ import type { AuthenticationState, SocketConfig, WAVersion } from '../Types'
 import { Browsers } from '../Utils/browser-utils'
 import logger from '../Utils/logger'
 
-const version = [2, 3000, 1060181872]
+const version = [2, 3000, 1061012941]
 
 /** The status codes that mean you were logged out or blocked. */
 export const UNAUTHORIZED_CODES = [401, 403, 419]
@@ -147,7 +147,10 @@ export const MEDIA_PATH_MAP: { [T in MediaType]?: string } = {
 	'group-history': '/mms/group-history',
 	// WA Web: WAWebMmsClientFormatHashUrl
 	'sticker-pack': '/mms/sticker-pack',
-	'thumbnail-sticker-pack': '/mms/thumbnail-sticker-pack'
+	'thumbnail-sticker-pack': '/mms/thumbnail-sticker-pack',
+	// from WhatsApp for Android, as WA Web has no such upload
+	'chat-wallpaper-image': '/mms/chat-wallpaper-image',
+	'thumbnail-document': '/mms/thumbnail-document'
 }
 
 /** The name of each kind of file, used to make its keys. */
@@ -176,7 +179,9 @@ export const MEDIA_HKDF_KEY_MAPPING = {
 	/** WA Web: WAWebCryptoMediaTypeInfo, "WhatsApp Sticker Pack Keys" */
 	'sticker-pack': 'Sticker Pack',
 	/** encrypted with the pack's media key; WA Web: "WhatsApp Sticker Pack Thumbnail Keys" */
-	'thumbnail-sticker-pack': 'Sticker Pack Thumbnail'
+	'thumbnail-sticker-pack': 'Sticker Pack Thumbnail',
+	/** The picture of a chat theme. Android: "WhatsApp Chat Wallpaper Keys" */
+	'chat-wallpaper-image': 'Chat Wallpaper'
 }
 
 /**

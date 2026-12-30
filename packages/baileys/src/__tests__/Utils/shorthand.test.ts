@@ -89,13 +89,64 @@ describe('shorthand interactive content', () => {
 		expect(expand({ text: 'Open' })).toEqual({ buttonText: 'Open', title: 'Open' })
 	})
 
+	it('builds a menu of lists from rows, a sheet name and a divider', async () => {
+		const content = await generateWAMessageContent(
+			{
+				text: 'Hi',
+				sheet: 'Open menu',
+				buttons: [
+					{ text: 'Info', rows: ['.ping', { id: '.owner', title: 'Owner', description: 'Who made it' }] },
+					'---',
+					{ text: 'Admin', sections: [{ title: 'Members', rows: ['.kick'] }] }
+				],
+				viewOnce: true
+			} as any,
+			{ upload } as any
+		)
+		const flow = content.interactiveMessage!.nativeFlowMessage!
+		expect(flow.buttons!.map(({ name, buttonParamsJson }) => [name, JSON.parse(buttonParamsJson!)])).toEqual([
+			[
+				'single_select',
+				{
+					title: 'Info',
+					sections: [
+						{
+							rows: [
+								{ header: '', title: '.ping', description: '', id: '.ping' },
+								{ header: '', title: 'Owner', description: 'Who made it', id: '.owner' }
+							]
+						}
+					]
+				}
+			],
+			[
+				'single_select',
+				{
+					title: 'Admin',
+					sections: [{ title: 'Members', rows: [{ header: '', title: '.kick', description: '', id: '.kick' }] }]
+				}
+			]
+		])
+		expect(JSON.parse(flow.messageParamsJson!).bottom_sheet).toEqual({
+			in_thread_buttons_limit: 1,
+			divider_indices: [1],
+			list_title: 'Open menu',
+			button_title: 'Open menu'
+		})
+	})
+
 	it.each([
 		['a wrong key in sheet', { nativeFlow: [{ text: 'a' }], sheet: { text: 'x', divider: [1] } }, /"divider"/],
 		['a sheet without text', { nativeFlow: [{ text: 'a' }], sheet: { title: 'x' } }, /sheet.*text/],
 		['sheet next to optionText', { nativeFlow: [{ text: 'a' }], sheet: { text: 'x' }, optionText: 'y' }, /not both/],
 		['a sheet without buttons', { sheet: { text: 'x' } }, /buttons/],
 		['a row without id', { nativeFlow: [{ text: 'a', sections: [{ rows: [{ title: 'R' }] }] }] }, /row .*id/],
-		['a button without text', { nativeFlow: [{ id: 'a' }] }, /quick_reply .*text/]
+		['a button without text', { nativeFlow: [{ id: 'a' }] }, /quick_reply .*text/],
+		['rows next to sections', { nativeFlow: [{ text: 'a', rows: ['x'], sections: [] }] }, /not both/],
+		['a list without rows', { nativeFlow: [{ text: 'a', rows: [] }] }, /at least one row/],
+		['a string that is not a divider', { nativeFlow: [{ text: 'a' }, 'b'] }, /"b" is not a button/],
+		['a divider without a sheet', { nativeFlow: [{ text: 'a' }, '---', { text: 'b' }] }, /needs a sheet/],
+		['a divider in a card', { cards: [{ text: 'c', buttons: ['---'] }] }, /is not a button/]
 	])('refuses %s', async (_, content, message) => {
 		await expect(generateWAMessageContent({ text: 't', ...content } as any, { upload } as any)).rejects.toThrow(message)
 	})

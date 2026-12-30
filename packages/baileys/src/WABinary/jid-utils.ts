@@ -91,6 +91,12 @@ export const jidEncode = (user: string | number | null, server: JidServer, devic
 	return `${user || ''}${!!agent ? `_${agent}` : ''}${!!device ? `:${device}` : ''}@${server}`
 }
 
+/** Like split(separator)[1], including when a malformed JID repeats the separator. */
+const nextPart = (text: string, separator: string, index: number) => {
+	const end = text.indexOf(separator, index + 1)
+	return text.slice(index + 1, end < 0 ? undefined : end)
+}
+
 /**
  * Takes a JID apart.
  *
@@ -105,10 +111,12 @@ export const jidDecode = (jid: string | undefined): FullJid | undefined => {
 	}
 
 	const server = jid!.slice(sepIdx + 1)
-	const userCombined = jid!.slice(0, sepIdx)
-
-	const [userAgent, device] = userCombined.split(':')
-	const [user, agent] = userAgent!.split('_')
+	const local = jid!.slice(0, sepIdx)
+	const colon = local.indexOf(':')
+	const userAgent = colon < 0 ? local : local.slice(0, colon)
+	const underscore = userAgent.indexOf('_')
+	const user = underscore < 0 ? userAgent : userAgent.slice(0, underscore)
+	const device = colon < 0 ? undefined : nextPart(local, ':', colon)
 
 	let domainType = WAJIDDomains.WHATSAPP
 	if (server === 'lid') {
@@ -117,13 +125,14 @@ export const jidDecode = (jid: string | undefined): FullJid | undefined => {
 		domainType = WAJIDDomains.HOSTED
 	} else if (server === 'hosted.lid') {
 		domainType = WAJIDDomains.HOSTED_LID
-	} else if (agent) {
-		domainType = parseInt(agent)
+	} else if (underscore >= 0) {
+		const agent = nextPart(userAgent, '_', underscore)
+		if (agent) domainType = parseInt(agent)
 	}
 
 	return {
 		server: server as JidServer,
-		user: user!,
+		user,
 		domainType,
 		device: device ? +device : undefined
 	}
@@ -203,7 +212,7 @@ export const isHostedPnUser = (jid: string | undefined) => jid?.endsWith('@hoste
  */
 export const isHostedLidUser = (jid: string | undefined) => jid?.endsWith('@hosted.lid')
 
-const botRegexp = /^1313555\d{4}$|^131655500\d{2}$/
+const botRegexp = /^(?:1313555\d{4}|131655500\d{2})@/
 
 /**
  * Tells whether a JID is one of the phone numbers WhatsApp uses for bots.
@@ -211,7 +220,7 @@ const botRegexp = /^1313555\d{4}$|^131655500\d{2}$/
  * @param jid - the JID, ending in `@c.us`
  * @returns whether it is
  */
-export const isJidBot = (jid: string | undefined) => jid && botRegexp.test(jid.split('@')[0]!) && jid.endsWith('@c.us')
+export const isJidBot = (jid: string | undefined) => jid && jid.endsWith('@c.us') && botRegexp.test(jid)
 
 /**
  * Removes the device from a JID, and turns `@c.us` into `@s.whatsapp.net`.
@@ -220,13 +229,14 @@ export const isJidBot = (jid: string | undefined) => jid && botRegexp.test(jid.s
  * @returns the JID, or an empty string if it isn't one
  */
 export const jidNormalizedUser = (jid: string | undefined) => {
-	const result = jidDecode(jid)
-	if (!result) {
-		return ''
-	}
+	if (typeof jid !== 'string') return ''
+	const at = jid.indexOf('@')
+	if (at < 0) return ''
 
-	const { user, server } = result
-	return jidEncode(user, server === 'c.us' ? 's.whatsapp.net' : server)
+	const suffix = jid.search(/[:_]/)
+	const end = suffix < 0 || suffix > at ? at : suffix
+	if (jid.length === at + 5 && jid.endsWith('@c.us')) return jid.slice(0, end) + S_WHATSAPP_NET
+	return end === at ? jid : jid.slice(0, end) + jid.slice(at)
 }
 
 /**
@@ -241,4 +251,37 @@ export const transferDevice = (fromJid: string, toJid: string) => {
 	const deviceId = fromDecoded?.device || 0
 	const { server, user } = jidDecode(toJid)!
 	return jidEncode(user, server, deviceId)
+}
+
+const cusUserRegexp = /^(\d+)(:\d+)?@c\.us$/
+const cusServices = new Set([PSA_WID, OFFICIAL_BIZ_JID])
+
+/**
+ * Tells whether a JID is a person by phone number, written the way WhatsApp Web does. WhatsApp's own `@c.us` accounts
+ * (announcements, the business account and the old bots) are not people.
+ *
+ * @param jid - the JID
+ * @returns whether it is a phone number ending in `@c.us`
+ */
+export const isCusUser = (jid: string | undefined): boolean =>
+	!!jid && jid.endsWith('@c.us') && cusUserRegexp.test(jid) && !cusServices.has(jid) && !isJidBot(jid)
+
+/**
+ * Turns a person's `@c.us` JID into the `@s.whatsapp.net` one that WhatsApp's servers use. The device is kept.
+ *
+ * @param jid - the JID
+ * @returns the `@s.whatsapp.net` JID, or the same JID if it isn't a person's `@c.us` one
+ */
+export const cusToPnJid = (jid: string): string => (isCusUser(jid) ? jid.replace(/@c\.us$/, S_WHATSAPP_NET) : jid)
+
+/**
+ * Turns a person's `@s.whatsapp.net` JID into the `@c.us` one that WhatsApp Web shows. The device is left out. Every
+ * method of the socket takes the result.
+ *
+ * @param jid - the JID
+ * @returns the `@c.us` JID, or the same JID if it isn't a person by phone number
+ */
+export const pnToCusJid = (jid: string): string => {
+	const user = isPnUser(jid) || isCusUser(jid) ? jidDecode(jid)?.user : undefined
+	return user ? `${user}@c.us` : jid
 }

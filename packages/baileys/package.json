@@ -1,8 +1,8 @@
 {
   "name": "@solaceproject/baileys",
   "type": "module",
-  "version": "1.0.3",
-  "baseVersion": "7.2.2",
+  "version": "1.0.4",
+  "baseVersion": "7.3.1",
   "description": "TypeScript library for the WhatsApp Web API, maintained by Horus",
   "keywords": [
     "baileys",
@@ -23,6 +23,18 @@
   "author": "Horus",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./voip": {
+      "types": "./voip/index.d.ts",
+      "default": "./voip/index.js"
+    },
+    "./package.json": "./package.json",
+    "./*": "./*"
+  },
   "files": [
     "lib/**/*.js",
     "lib/**/*.d.ts",

@@ -17,6 +17,7 @@ import type {
 	WAMessage,
 	WAMessageKey
 } from '../Message'
+import type { MultiReaction, SentReactions } from '../Reaction'
 
 /** A message to star or unstar. */
 export type StarredMessageKey = {
@@ -89,9 +90,10 @@ export type WASocketMessages = {
 	star: (jid: string, messages: StarredMessageKey[], star: boolean) => Promise<void>
 
 	/**
-	 * Marks messages as read. The sender only sees blue ticks if your read receipts are turned on.
+	 * Marks messages as read. By default all chats follow your read receipt setting.
 	 *
 	 * @param keys - the keys of the messages; they can come from different chats
+	 * @param options - set `perChat` for trusted chats to share group reads even with receipts off and keep channel and announcement reads private
 	 *
 	 * @example
 	 * ```ts
@@ -99,7 +101,15 @@ export type WASocketMessages = {
 	 * ```
 	 * @see https://baileys.wiki/messaging/receipts
 	 */
-	readMessages: (keys: WAMessageKey[]) => Promise<void>
+	readMessages: (keys: WAMessageKey[], options?: { perChat?: boolean }) => Promise<void>
+
+	/**
+	 * Marks a received message as played. Groups see playback, channels never do, and other chats follow your read receipt setting.
+	 *
+	 * @param key - the received message, including the author for groups and statuses
+	 * @see https://baileys.wiki/messaging/receipts
+	 */
+	markPlayed: (key: WAMessageKey) => Promise<void>
 
 	/**
 	 * Sends receipts for messages in any number of chats, grouped the way WhatsApp expects. Your own
@@ -142,7 +152,7 @@ export type WASocketMessages = {
 	 * ```ts
 	 * const image = await sock.downloadMediaMessage(message, 'buffer', {})
 	 * ```
-	 * @see https://baileys.wiki/messaging/media-messages
+	 * @see https://baileys.wiki/messaging/downloading-media
 	 */
 	downloadMediaMessage: <Type extends 'buffer' | 'stream'>(
 		message: WAMessage,
@@ -216,7 +226,7 @@ export type WASocketMessages = {
 	 * @param oldestMsgKey - the key of the oldest message you have in the chat
 	 * @param oldestMsgTimestamp - when that message was sent, in **milliseconds**
 	 * @returns the ID of the request
-	 * @see https://baileys.wiki/advanced/history-sync
+	 * @see https://baileys.wiki/concepts/history-sync
 	 */
 	fetchMessageHistory: (count: number, oldestMsgKey: WAMessageKey, oldestMsgTimestamp: number | Long) => Promise<string>
 
@@ -230,6 +240,29 @@ export type WASocketMessages = {
 	 * @throws `Boom` 400 if a count isn't above 0
 	 */
 	fetchRecentConversations: (conversationCount?: number, messagesPerConversation?: number) => Promise<string>
+
+	/**
+	 * Reacts to a message with several emojis, stickers or both. The emojis are one reaction with all of them, as
+	 * WhatsApp keeps one per person. Each sticker is a message of its own, so they add up.
+	 *
+	 * @param jid - the chat
+	 * @param key - the message to react to
+	 * @param reactions - the emojis, and the stickers as `{ sticker }`
+	 * @param options - options for each message
+	 * @returns the keys of what was sent. Delete the message of a sticker to remove it
+	 * @throws `Boom` 400 if there is no reaction, or the emojis are too many for one reaction
+	 *
+	 * @example
+	 * ```ts
+	 * await sock.sendReactions(jid, msg.key, ['👍', '❤️', { sticker: { url: './hug.webp' } }])
+	 * ```
+	 */
+	sendReactions: (
+		jid: string,
+		key: WAMessageKey,
+		reactions: MultiReaction[],
+		options?: MiscMessageGenerationOptions
+	) => Promise<SentReactions>
 
 	/**
 	 * Asks the phone to send a message this device couldn't decrypt. Baileys does this on its own

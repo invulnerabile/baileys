@@ -64,6 +64,28 @@ describe('interactive message generation', () => {
 		})
 	})
 
+	it('asks for the in-app browser only when webview is set', async () => {
+		const msg = await generate({
+			interactive: {
+				body: 'Book a table',
+				nativeFlow: {
+					buttons: [
+						{ type: 'cta_url', text: 'Book', url: 'https://example.com', webview: true },
+						{ type: 'cta_url', text: 'Menu', url: 'https://example.com', webview: false }
+					]
+				}
+			}
+		})
+
+		const buttons = msg.interactiveMessage!.nativeFlowMessage!.buttons!
+		expect(params(buttons[0]?.buttonParamsJson)).toEqual({
+			display_text: 'Book',
+			url: 'https://example.com',
+			webview_interaction: true
+		})
+		expect(params(buttons[1]?.buttonParamsJson)).toEqual({ display_text: 'Menu', url: 'https://example.com' })
+	})
+
 	it('builds call-to-action button params with the names WA Web reads', async () => {
 		const msg = await generate({
 			interactive: {
@@ -885,46 +907,6 @@ describe('lists next to other buttons', () => {
 		return { msg, warn }
 	}
 
-	it.each<[string, NativeFlowButton[], number[]]>([
-		['the reply button first', [ping, list], [1, 2]],
-		['the list first', [list, ping], [2, 1]]
-	])('sends one reply button and one list as a buttons message, %s', async (_, buttons, types) => {
-		const { msg, warn } = await build({
-			header: { title: 'Bot' },
-			body: 'Pick',
-			footer: 'f',
-			nativeFlow: { buttons }
-		})
-		expect(msg.interactiveMessage).toBeFalsy()
-		expect(msg.buttonsMessage).toMatchObject({ contentText: 'Pick', footerText: 'f', text: 'Bot', headerType: 2 })
-		const sent = msg.buttonsMessage!.buttons!
-		expect(sent.map(button => button.type)).toEqual(types)
-		expect(sent.find(button => button.type === 1)).toEqual({
-			buttonId: 'ping',
-			buttonText: { displayText: 'Ping' },
-			type: 1
-		})
-		const listButton = sent.find(button => button.type === 2)!
-		expect(listButton.buttonText?.displayText).toBe('Open')
-		expect(listButton.nativeFlowInfo?.name).toBe('single_select')
-		expect(params(listButton.nativeFlowInfo?.paramsJson)).toEqual({ title: 'Open', sections })
-		expect(warn).not.toHaveBeenCalled()
-	})
-
-	it('leaves the header empty when there is no title', async () => {
-		const { msg } = await build({ body: 'Pick', nativeFlow: { buttons: [ping, list] } })
-		expect(msg.buttonsMessage?.headerType).toBe(1)
-		expect(msg.buttonsMessage?.text).toBeFalsy()
-	})
-
-	it('keeps mentions and quotes on the buttons message', async () => {
-		const msg = await generate({
-			interactive: { body: 'Pick @1', nativeFlow: { buttons: [ping, list] } },
-			mentions: ['1@s.whatsapp.net']
-		} as AnyMessageContent)
-		expect(msg.buttonsMessage?.contextInfo?.mentionedJid).toEqual(['1@s.whatsapp.net'])
-	})
-
 	it.each<[string, NativeFlowButton[], NativeFlowOptions['bottomSheet']]>([
 		['one list', [list], undefined],
 		['two lists', [list, list], undefined],
@@ -946,6 +928,14 @@ describe('lists next to other buttons', () => {
 	const help: NativeFlowButton = { type: 'quick_reply', id: 'help', text: 'Help' }
 
 	it.each<[string, NativeFlowOptions, string[][]]>([
+		[
+			'one reply button and a list',
+			{ buttons: [ping, list] },
+			[
+				['Ping', 'ping:Ping'],
+				['Open', 'menu:Menu']
+			]
+		],
 		[
 			'two reply buttons and a list',
 			{ buttons: [ping, help, list] },
@@ -1003,18 +993,24 @@ describe('lists next to other buttons', () => {
 		})
 	})
 
-	it('sends lists when a buttons message cannot carry the rest', async () => {
-		for (const interactive of [
-			{ header: { document: Buffer.from('x'), mimetype: 'a/b' }, body: 'Pick', nativeFlow: { buttons: [ping, list] } },
-			{ body: 'Pick', nativeFlow: { buttons: [ping, list], limitedTimeOffer: { text: 'x' } } },
-			{ body: 'Pick', nativeFlow: { buttons: [ping, list], hosted: true } },
-			{ nativeFlow: { buttons: [ping, list] } }
-		]) {
-			const { msg, warn } = await build(interactive as never)
-			expect(msg.buttonsMessage).toBeFalsy()
-			expect(getNativeFlowName(msg)).toBe('menu_options')
-			expect(warn).not.toHaveBeenCalled()
-		}
+	it.each<[string, AnyMessageContent]>([
+		['a list', { interactive: { body: 'Pick', nativeFlow: { buttons: [list] } }, viewOnce: true } as AnyMessageContent],
+		[
+			'a reply button and a list',
+			{ interactive: { body: 'Pick', nativeFlow: { buttons: [ping, list] } }, viewOnce: true } as AnyMessageContent
+		]
+	])('leaves viewOnce out of %s, which phones would hide', async (_, content) => {
+		const msg = await generate(content)
+		expect(msg.viewOnceMessage).toBeFalsy()
+		expect(getNativeFlowName(msg)).toBe('menu_options')
+	})
+
+	it('keeps viewOnce on buttons without a list', async () => {
+		const msg = await generate({
+			interactive: { body: 'Pick', nativeFlow: { buttons: [ping, site] } },
+			viewOnce: true
+		} as AnyMessageContent)
+		expect(msg.viewOnceMessage?.message?.interactiveMessage).toBeTruthy()
 	})
 
 	it.each<[string, NativeFlowButton[]]>([
@@ -1056,6 +1052,31 @@ describe('bottom sheet', () => {
 			divider_indices: [2],
 			list_title: 'Commands',
 			button_title: 'Open'
+		})
+	})
+
+	describe('dividers between the buttons', () => {
+		const line = { type: 'divider' } as const
+		const [first, second, third] = buttons as [NativeFlowButton, NativeFlowButton, NativeFlowButton]
+		const build = (entries: NativeFlowOptions['buttons'], bottomSheet?: NativeFlowOptions['bottomSheet']) =>
+			generate({ interactive: { body: 'x', nativeFlow: { buttons: entries, bottomSheet } } })
+
+		it.each<[string, NativeFlowOptions['buttons'], number[], number]>([
+			['one', [first, line, second], [1], 2],
+			['two', [first, line, second, line, third], [1, 2], 3],
+			['two in a row', [first, line, line, second], [1], 2],
+			['one before and one after every button', [line, first, second, line], [], 2]
+		])('reads %s', async (_, entries, indices, count) => {
+			const flow = (await build(entries, sheet)).interactiveMessage?.nativeFlowMessage
+			expect(flow?.buttons).toHaveLength(count)
+			expect(params(flow?.messageParamsJson).bottom_sheet).toMatchObject({ divider_indices: indices })
+		})
+
+		it.each<[string, NativeFlowOptions['buttons'], NativeFlowOptions['bottomSheet'], RegExp]>([
+			['without a sheet', [first, line, second], undefined, /needs a sheet/],
+			['next to indices', [first, line, second], { ...sheet, dividers: [1] }, /not both/]
+		])('refuses one %s', async (_, entries, bottomSheet, message) => {
+			await expect(build(entries, bottomSheet)).rejects.toThrow(message)
 		})
 	})
 

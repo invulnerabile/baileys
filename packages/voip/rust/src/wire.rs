@@ -482,9 +482,15 @@ pub fn event(event: &CallEvent) -> JsValue {
         CallEvent::RtcpReceived {
             packet_types,
             sender_ssrc,
+            video_fraction_lost,
             ..
         } => {
             set(&out, "senderSsrc", *sender_ssrc);
+            set_opt(
+                &out,
+                "videoLoss",
+                video_fraction_lost.map(|lost| f64::from(lost) / 256.0),
+            );
             let types: Array = packet_types
                 .iter()
                 .map(|kind| JsValue::from(*kind))

@@ -129,6 +129,11 @@ export class VideoPlayer extends EventEmitter {
 		return this.current.status !== VideoPlayerStatus.Idle && this.current.resource.requestKeyframe()
 	}
 
+	/** Tells the playing resource that a receiver lost this share (0 to 1) of the video; see `VideoResource.reportLoss`. */
+	reportLoss(fraction: number): void {
+		if (this.current.status !== VideoPlayerStatus.Idle) this.current.resource.reportLoss(fraction)
+	}
+
 	/** @internal */
 	subscribe(sink: VideoFrameSink): void {
 		this.sinks.set(sink, false)

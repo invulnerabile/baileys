@@ -89,9 +89,11 @@ function within<T>(promise: Promise<T>, ms = 5_000): Promise<T> {
 	])
 }
 
+let wasm: WasmModule
 let VoipEngine: WasmModule['VoipEngine']
 before(async () => {
-	VoipEngine = (await loadEngine()).VoipEngine
+	wasm = await loadEngine()
+	VoipEngine = wasm.VoipEngine
 })
 
 test('a 1:1 video call sends an offer with a video child and keys for the peer device', async () => {
@@ -237,4 +239,9 @@ test('ingest reports who owns the ack and surfaces nothing for a stanza it canno
 	assert.equal(result.ack, 'host')
 	assert.deepEqual(result.controls, [])
 	assert.ok(Array.isArray(result.notices))
+})
+
+test('the audio mode takes the three known values only', () => {
+	for (const mode of ['voice', 'music', 'opus', 'voice']) wasm.setAudioMode(mode)
+	assert.throws(() => wasm.setAudioMode('hifi'), /voice, music or opus/)
 })

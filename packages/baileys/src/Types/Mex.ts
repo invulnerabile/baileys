@@ -1,8 +1,14 @@
 /** Where the answer is in the result of each of WhatsApp's GraphQL queries. */
 export enum XWAPaths {
+	/** Change a community's owner. */
+	xwa2_group_update_users_role = 'xwa2_group_update_users_role',
 	/** Create a channel. */
 	xwa2_newsletter_create = 'xwa2_newsletter_create',
-	/** Read a channel's followers. */
+	/**
+	 * Read a channel's followers.
+	 *
+	 * @deprecated WhatsApp doesn't use it. `newsletterSubscribers()` reads the count from the channel's metadata.
+	 */
 	xwa2_newsletter_subscribers = 'xwa2_newsletter_subscribers',
 	/** Read a channel's views. */
 	xwa2_newsletter_view = 'xwa2_newsletter_view',
@@ -10,9 +16,21 @@ export enum XWAPaths {
 	xwa2_newsletter_metadata = 'xwa2_newsletter',
 	/** Count a channel's admins. */
 	xwa2_newsletter_admin_count = 'xwa2_newsletter_admin',
-	/** Mute a channel. */
+	/** Read what you may do as an admin, for all your channels. */
+	xwa2_newsletters_admin_capabilities = 'xwa2_newsletters_admin_capabilities',
+	/** Change a notification setting of a channel. */
+	xwa2_newsletter_update_user_setting = 'xwa2_newsletter_update_user_setting',
+	/**
+	 * Mute a channel.
+	 *
+	 * @deprecated Use `xwa2_newsletter_update_user_setting`.
+	 */
 	xwa2_newsletter_mute_v2 = 'xwa2_newsletter_mute_v2',
-	/** Unmute a channel. */
+	/**
+	 * Unmute a channel.
+	 *
+	 * @deprecated Use `xwa2_newsletter_update_user_setting`.
+	 */
 	xwa2_newsletter_unmute_v2 = 'xwa2_newsletter_unmute_v2',
 	/** Follow a channel. Older name. */
 	xwa2_newsletter_follow = 'xwa2_newsletter_follow',
@@ -25,7 +43,25 @@ export enum XWAPaths {
 	/** Give a channel to another owner. */
 	xwa2_newsletter_change_owner = 'xwa2_newsletter_change_owner',
 	/** Remove an admin from a channel. */
+	xwa2_newsletter_admin_demote = 'xwa2_newsletter_admin_demote',
+	/**
+	 * Remove an admin from a channel.
+	 *
+	 * @deprecated Use `xwa2_newsletter_admin_demote`, the request WhatsApp Web sends today.
+	 */
 	xwa2_newsletter_demote = 'xwa2_newsletter_demote',
+	/** Keep posts at the top of a channel. */
+	xwa2_newsletter_pin_messages = 'xwa2_newsletter_pin_messages',
+	/** Stop keeping posts at the top of a channel. */
+	xwa2_newsletter_unpin_messages = 'xwa2_newsletter_unpin_messages',
+	/** Read the channels you follow. */
+	xwa2_newsletter_subscribed = 'xwa2_newsletter_subscribed',
+	/** Invite someone to be an admin of a channel. */
+	xwa2_newsletter_admin_invite_create = 'xwa2_newsletter_admin_invite_create',
+	/** Take back an admin invitation. */
+	xwa2_newsletter_admin_invite_revoke = 'xwa2_newsletter_admin_invite_revoke',
+	/** Accept an admin invitation. */
+	xwa2_newsletter_admin_invite_accept = 'xwa2_newsletter_admin_invite_accept',
 	/** Delete a channel. */
 	xwa2_newsletter_delete_v2 = 'xwa2_newsletter_delete_v2',
 	/** Read whether the account may message new people. */
@@ -34,6 +70,8 @@ export enum XWAPaths {
 	xwa2_message_capping_info = 'xwa2_message_capping_info',
 	/** Change a setting of a group. */
 	xwa2_group_update_property = 'xwa2_group_update_property',
+	/** Read a community and its groups. */
+	xwa2_group_query_by_id = 'xwa2_group_query_by_id',
 	/** Read a catalog. */
 	xwa_product_catalog_get_product_catalog = 'xwa_product_catalog_get_product_catalog',
 	/** Read a catalog's collections. */
@@ -42,34 +80,96 @@ export enum XWAPaths {
 
 /** The IDs of WhatsApp's GraphQL queries. WhatsApp can change them in new versions of WhatsApp Web. */
 export enum QueryIds {
+	/** List pending subgroup suggestions. */
+	COMMUNITY_SUBGROUP_SUGGESTIONS = '23972005349071865',
+	/** Transfer ownership to a community admin. */
+	COMMUNITY_TRANSFER_OWNERSHIP = '29643783178598899',
+	/** List a community's groups. */
+	COMMUNITY_SUBGROUPS = '9935467776504344',
+	/** Count members in each subgroup. */
+	COMMUNITY_SUBGROUP_COUNTS = '24079399904996141',
 	/** Create a channel. */
+	NEWSLETTER_CREATE = '25149874324715067',
+	/**
+	 * Create a channel.
+	 *
+	 * @deprecated Use `NEWSLETTER_CREATE`, the request WhatsApp Web sends today.
+	 */
 	CREATE = '8823471724422422',
 	/** Change a channel's name, description or picture. */
 	UPDATE_METADATA = '24250201037901610',
 	/** Read a channel. */
 	METADATA = '6563316087068696',
-	/** Read a channel's followers. */
+	/**
+	 * Lists a channel's open admin invitations, not its followers.
+	 *
+	 * @deprecated Use `newsletterSubscribers()`, which reads the count from the channel's metadata.
+	 */
 	SUBSCRIBERS = '9783111038412085',
 	/** Follow a channel. */
 	FOLLOW = '24404358912487870',
 	/** Stop following a channel. */
 	UNFOLLOW = '9767147403369991',
-	/** Mute a channel. */
+	/** Change a notification setting of a channel. */
+	NEWSLETTER_USER_SETTING = '31938993655691868',
+	/**
+	 * Mute a channel.
+	 *
+	 * @deprecated Use `NEWSLETTER_USER_SETTING`.
+	 */
 	MUTE = '29766401636284406',
-	/** Unmute a channel. */
+	/**
+	 * Unmute a channel.
+	 *
+	 * @deprecated Use `NEWSLETTER_USER_SETTING`.
+	 */
 	UNMUTE = '9864994326891137',
 	/** Count a channel's admins. */
+	NEWSLETTER_ADMIN_INFO = '26278439461859188',
+	/**
+	 * Count a channel's admins.
+	 *
+	 * @deprecated Use `NEWSLETTER_ADMIN_INFO`, the request WhatsApp Web sends today.
+	 */
 	ADMIN_COUNT = '7130823597031706',
+	/** Read what you may do as an admin, for all your channels. */
+	NEWSLETTERS_ADMIN_CAPABILITIES = '29854140540934001',
 	/** Give a channel to another owner. */
+	NEWSLETTER_CHANGE_OWNER = '9546742745432473',
+	/**
+	 * Give a channel to another owner.
+	 *
+	 * @deprecated Use `NEWSLETTER_CHANGE_OWNER`, the request WhatsApp Web sends today.
+	 */
 	CHANGE_OWNER = '7341777602580933',
 	/** Remove an admin from a channel. */
+	NEWSLETTER_DEMOTE = '9880997548630971',
+	/**
+	 * Remove an admin from a channel.
+	 *
+	 * @deprecated Use `NEWSLETTER_DEMOTE`, the request WhatsApp Web sends today.
+	 */
 	DEMOTE = '6551828931592903',
+	/** Keep posts at the top of a channel. */
+	NEWSLETTER_PIN = '27165709459706559',
+	/** Stop keeping posts at the top of a channel. */
+	NEWSLETTER_UNPIN = '28007176042216937',
+	/** Read the channels you follow. */
+	NEWSLETTER_SUBSCRIBED = '25399611239711790',
+	/** Invite someone to be an admin of a channel. */
+	NEWSLETTER_ADMIN_INVITE = '9387141988078609',
+	/** Take back an admin invitation. */
+	NEWSLETTER_ADMIN_INVITE_REVOKE = '9656078347839416',
+	/** Accept an admin invitation. */
+	NEWSLETTER_ADMIN_INVITE_ACCEPT = '9580828702035549',
 	/** Delete a channel. */
 	DELETE = '30062808666639665',
 	/** Read whether the account may message new people. */
 	REACHOUT_TIMELOCK = '23983697327930364',
 	/** Read the limit of messages to new chats. */
 	MESSAGE_CAPPING_INFO = '24503548349331633',
+	/** Read the limit of new chats. */
+	THREAD_CAPPING_INFO = '27910975521856601',
 	/** WAWebMexUpdateGroupPropertyJobMutation. */
 	GROUP_UPDATE_PROPERTY = '9418211574894172',
 	/** WAWebMexGetUsernameJobQuery. */
@@ -94,6 +194,28 @@ export enum QueryIds {
 	CATALOG_EDIT_PRODUCT = '9889773371084956',
 	/** WAWebBizCatalogManagementDeleteProductMutation, sent to Facebook's GraphQL API. */
 	CATALOG_DELETE_PRODUCT = '9376108569185474',
+	/** WAWebQueryCatalogProductQuery. */
+	CATALOG_PRODUCT = '28846496438335971',
+	/** WAWebBizCatalogManagementFetchProductQuery. */
+	CATALOG_PRODUCT_FETCH_OWN = '24529100180014015',
+	/** WAWebQueryProductSingleCollectionQuery. */
+	CATALOG_COLLECTION = '40688642257401415',
+	/** WAWebBizCatalogManagementFetchSingleCollectionQuery. */
+	CATALOG_COLLECTION_FETCH_OWN = '9547298772047931',
+	/** WAWebBizCatalogManagementCreateCollectionMutation. */
+	CATALOG_CREATE_COLLECTION = '29361942130088470',
+	/** WAWebBizCatalogManagementUpdateCollectionMutation. */
+	CATALOG_UPDATE_COLLECTION = '24486970300891371',
+	/** WAWebBizCatalogManagementDeleteCollectionsMutation. */
+	CATALOG_DELETE_COLLECTIONS = '29970196299234260',
+	/** WAWebBizCatalogManagementUpdateCollectionListMutation. */
+	CATALOG_REORDER_COLLECTIONS = '9930298893688430',
+	/** WAWebBizCatalogManagementUpdateProductVisibilityMutation. */
+	CATALOG_PRODUCT_VISIBILITY = '9665162096898581',
+	/** WAWebBizCatalogManagementUpdateCommerceSettingsMutation. */
+	CATALOG_CART_ENABLED = '9797519763673469',
+	/** WAWebBizGraphQLRefreshCartJobQuery. */
+	CART_REFRESH = '26249779981350522',
 	/** WAWebBizQueryOrderJobQuery, sent to WhatsApp's catalog GraphQL API. */
 	ORDER_GET = '40795156080097952'
 }
@@ -310,4 +432,66 @@ export interface NewsletterMetadata {
 			value: string
 		}[]
 	} | null
+}
+
+/** The subjects WhatsApp sorts channels into. */
+export type NewsletterCategory =
+	| 'BUSINESS'
+	| 'ENTERTAINMENT'
+	| 'LIFESTYLE'
+	| 'NEWS'
+	| 'ORGANIZATIONS'
+	| 'PEOPLE'
+	| 'SPORTS'
+	| (string & {})
+
+/** The lists of the channel directory. */
+export type NewsletterDirectoryView = 'RECOMMENDED' | 'NEW' | 'POPULAR' | 'FEATURED' | 'TRENDING'
+
+/** Some channels of a longer list. */
+export type NewsletterPage = {
+	/** The channels. */
+	channels: NewsletterMetadata[]
+	/** Pass it as `cursor` to get the next ones. Missing at the end of the list. */
+	cursor?: string
+}
+
+/** Someone who follows a channel you manage. */
+export type NewsletterFollower = {
+	/** Their JID, usually a LID. */
+	id: string
+	/** Their phone number, when WhatsApp shows it to you. */
+	phoneNumber?: string
+	/** Their name. */
+	name?: string
+	/** Their username. */
+	username?: string
+	/** Their role, for example `'SUBSCRIBER'` or `'ADMIN'`. */
+	role?: string
+	/** When they followed the channel, in Unix seconds. */
+	followedAt?: number
+}
+
+/** How many people did something on one day. */
+export type NewsletterDailyCount = {
+	/** The day, in Unix seconds. */
+	timestamp: number
+	/** How many people. */
+	count: number
+}
+
+/** The numbers of a channel you manage, over the last 30 days. */
+export type NewsletterInsights = {
+	/** Whether WhatsApp has numbers for this channel. Small or new channels have none. */
+	available: boolean
+	/** When WhatsApp last counted, in Unix seconds. */
+	updatedAt?: number
+	/** The followers. */
+	followers?: number
+	/** The new followers minus those who left. */
+	netFollows?: number
+	/** The new followers of each day, oldest first. */
+	followsPerDay: NewsletterDailyCount[]
+	/** The people who left on each day, oldest first. */
+	unfollowsPerDay: NewsletterDailyCount[]
 }

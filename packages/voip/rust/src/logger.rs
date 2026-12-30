@@ -6,6 +6,8 @@ use std::cell::RefCell;
 use log::{Level, LevelFilter, Log, Metadata, Record};
 use wasm_bindgen::prelude::*;
 
+use crate::opus::{self, AudioMode};
+
 thread_local! {
     static SINK: RefCell<Option<js_sys::Function>> = const { RefCell::new(None) };
 }
@@ -69,4 +71,17 @@ pub fn set_voip_logger(sink: Option<js_sys::Function>, level: &str) {
     };
     log::set_max_level(filter);
     SINK.with(|slot| *slot.borrow_mut() = sink);
+}
+
+/// How the audio sent in every call is coded: `voice` (the default), `music` or `opus`.
+#[wasm_bindgen(js_name = setAudioMode)]
+pub fn set_audio_mode(mode: &str) -> Result<(), JsError> {
+    let mode = match mode {
+        "voice" => AudioMode::Voice,
+        "music" => AudioMode::Music,
+        "opus" => AudioMode::Opus,
+        _ => return Err(JsError::new("audio mode must be voice, music or opus")),
+    };
+    opus::set_audio_mode(mode);
+    Ok(())
 }

@@ -26,8 +26,9 @@ interface PeerConnection {
 interface NodeDataChannelModule {
 	PeerConnection: new (
 		name: string,
-		config: { iceServers: string[]; disableAutoNegotiation: boolean }
+		config: { iceServers: string[]; disableAutoNegotiation: boolean; maxMessageSize: number }
 	) => PeerConnection
+	setSctpSettings(settings: { sendBufferSize: number }): void
 }
 
 /**
@@ -35,7 +36,23 @@ interface NodeDataChannelModule {
  * the backlog passes its own, much smaller, limit (it reads `bufferedAmount`); this one only
  * keeps a stalled link from queueing seconds of audio.
  */
-const SHED_ALL_BYTES = 120_000
+const SHED_ALL_BYTES = 48_000
+
+/**
+ * Backlog the engine is not told about. It drops video past 15 KB, less than one frame of 1080p,
+ * and a frame leaves in one burst.
+ */
+const FRAME_BURST_BYTES = 17_000
+
+/**
+ * SCTP's own send buffer, which `bufferedAmount` does not count. It also holds what is in flight, so
+ * it caps the rate at its size per round trip: 16 KB is 2.5 Mbit/s at 50 ms. The default, 256 KB, is
+ * several seconds of a call on a lossy link, enough for the engine to give up on the relay.
+ */
+const SEND_BUFFER_BYTES = 65_536
+
+/** Relay packets fit in 1500 bytes. libdatachannel never makes the send buffer smaller than this. */
+const MAX_MESSAGE_BYTES = 16_384
 
 export function createNodeDatachannelDialer(options: RelayDialerOptions = {}): RelayDialer {
 	return (endpoint, events) => {
@@ -54,7 +71,12 @@ export function createNodeDatachannelDialer(options: RelayDialerOptions = {}): R
 				}
 
 				if (connection.closed) return
-				const pc = new native.PeerConnection('baileys-voip-relay', { iceServers: [], disableAutoNegotiation: true })
+				native.setSctpSettings({ sendBufferSize: SEND_BUFFER_BYTES })
+				const pc = new native.PeerConnection('baileys-voip-relay', {
+					iceServers: [],
+					disableAutoNegotiation: true,
+					maxMessageSize: MAX_MESSAGE_BYTES
+				})
 				peer = pc
 				pc.onStateChange(state => {
 					if (state === 'failed') connection.fail('Relay peer connection failed')
@@ -91,7 +113,7 @@ export function createNodeDatachannelDialer(options: RelayDialerOptions = {}): R
 						} catch (error) {
 							if (channel.isOpen()) throw error
 						}
-					}, () => channel.bufferedAmount())
+					}, () => Math.max(0, channel.bufferedAmount() - FRAME_BURST_BYTES))
 				})
 				channel.onClosed(() => {
 					clearInterval(report)
